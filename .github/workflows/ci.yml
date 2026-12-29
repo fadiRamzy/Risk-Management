@@ -392,14 +392,38 @@ jobs:
             -e RISK_BOOTSTRAP_PASSWORD="$STAGING_ADMIN_PASSWORD" app \
             /app/risk-management create-user \
             --email dept-staging@rm.local --name "Staging Dept Manager" \
-            --role risk_department_manager --scope-mode national
+            --role risk_department_manager --scope-mode national \
+            > /tmp/bootstrap.log 2>&1 || {
+              echo "::error::create-user (bootstrap) failed"
+              while IFS= read -r l; do echo "::error::BOOT: $l"; done < /tmp/bootstrap.log
+              exit 1
+            }
+          cat /tmp/bootstrap.log
           export STAGING_SYNTHETIC=1 STAGING_ADMIN_EMAIL=dept-staging@rm.local \
             STAGING_BASE_URL=http://127.0.0.1:8080
-          python3 scripts/seed-staging.py
+          python3 scripts/seed-staging.py > /tmp/seed1.log 2>&1 || {
+            echo "::error::seed run 1 failed"
+            tail -n 25 /tmp/seed1.log | while IFS= read -r l; do echo "::error::SEED1: $l"; done
+            exit 1
+          }
+          cat /tmp/seed1.log
           echo "--- second seed run must reuse everything (idempotency) ---"
-          python3 scripts/seed-staging.py | tee /tmp/seed2.log
-          grep -q "exists (reused)" /tmp/seed2.log
-          bash scripts/smoke-staging.sh
+          python3 scripts/seed-staging.py > /tmp/seed2.log 2>&1 || {
+            echo "::error::seed run 2 failed"
+            tail -n 25 /tmp/seed2.log | while IFS= read -r l; do echo "::error::SEED2: $l"; done
+            exit 1
+          }
+          cat /tmp/seed2.log
+          grep -q "exists (reused)" /tmp/seed2.log || {
+            echo "::error::seed run 2 did not reuse existing tickets (idempotency broken)"
+            exit 1
+          }
+          bash scripts/smoke-staging.sh > /tmp/smoke.log 2>&1 || {
+            echo "::error::smoke test failed"
+            while IFS= read -r l; do echo "::error::SMOKE: $l"; done < /tmp/smoke.log
+            exit 1
+          }
+          cat /tmp/smoke.log
       - name: Teardown
         if: always()
         run: docker compose -f docker-compose.staging.yml --env-file .env.staging down -v
