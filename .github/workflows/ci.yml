@@ -357,7 +357,7 @@ jobs:
       - name: Harden runtime-role privileges
         run: |
           set -a; . ./.env.staging; set +a
-          docker compose -f docker-compose.staging.yml exec -T -e PGPASSWORD db \
+          docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T -e PGPASSWORD db \
             psql -h 127.0.0.1 -U risk_migrator -d risk_management \
             -v ON_ERROR_STOP=1 -f /opt/db-hardening.sql
       - name: Start app as restricted role
@@ -373,21 +373,22 @@ jobs:
             sleep 3
           done
           echo "::error::app did not become healthy; last app log lines follow"
-          docker compose -f docker-compose.staging.yml logs --tail=40 app 2>&1 | while IFS= read -r line; do echo "::error::APPLOG: $line"; done || true
+          docker compose -f docker-compose.staging.yml --env-file .env.staging ps 2>&1 | while IFS= read -r line; do echo "::error::APPS: $line"; done || true
+          docker compose -f docker-compose.staging.yml --env-file .env.staging logs --tail=40 app 2>&1 | while IFS= read -r line; do echo "::error::APPLOG: $line"; done || true
           exit 1
       - name: Assert restricted role cannot modify history
         run: |
           set -a; . ./.env.staging; set +a
           set -eu
-          upd=$(docker compose -f docker-compose.staging.yml exec -T -e PGPASSWORD db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','UPDATE')")
-          del=$(docker compose -f docker-compose.staging.yml exec -T -e PGPASSWORD db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','DELETE')")
+          upd=$(docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T -e PGPASSWORD db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','UPDATE')")
+          del=$(docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T -e PGPASSWORD db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','DELETE')")
           echo "risk_app audit_logs UPDATE privilege: $upd"
           echo "risk_app audit_logs DELETE privilege: $del"
           [ "$upd" = "f" ] && [ "$del" = "f" ]
       - name: Bootstrap synthetic admin, seed, re-seed (idempotency), smoke
         run: |
           set -euo pipefail
-          docker compose -f docker-compose.staging.yml exec \
+          docker compose -f docker-compose.staging.yml --env-file .env.staging exec \
             -e RISK_BOOTSTRAP_PASSWORD="$STAGING_ADMIN_PASSWORD" app \
             /app/risk-management create-user \
             --email dept-staging@rm.local --name "Staging Dept Manager" \
