@@ -111,7 +111,7 @@ pub async fn create_governorate(
     .await
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     let _ = audit::record(&state.pool, Some(user.id), "governorate_created", "governorate", &id.to_string(), json!({ "code": code }), &ip).await;
     Ok((
         StatusCode::CREATED,
@@ -198,7 +198,7 @@ pub async fn create_region(
     .await
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     let _ = audit::record(&state.pool, Some(user.id), "region_created", "region", &id.to_string(), json!({ "governorate_id": req.governorate_id }), &ip).await;
     Ok((
         StatusCode::CREATED,
@@ -321,7 +321,7 @@ pub async fn create_branch(
     .await
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     let _ = audit::record(&state.pool, Some(user.id), "branch_created", "branch", &id.to_string(), json!({ "governorate_id": req.governorate_id }), &ip).await;
     Ok((
         StatusCode::CREATED,

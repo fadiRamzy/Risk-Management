@@ -1,12 +1,9 @@
 # Rust
-/target/
-**/*.rs.bk
-
-# Secrets & local config — never commit real credentials or customer data
+/target
+# Local env / secrets
 .env
-.env.*
-!.env.example
-
-# Misc
-*.log
+# Node tooling (frontend is plain; any local installs stay out of git)
+node_modules/
+# OS noise
 .DS_Store
+Thumbs.db

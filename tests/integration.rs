@@ -1,0 +1,590 @@
+//! PostgreSQL + full-HTTP integration tests (role matrix, lifecycle, auth,
+//! security headers, audit integrity). These run against a real database and
+//! the real axum router over raw HTTP.
+//!
+//! Requires TEST_DATABASE_URL (see .github/workflows/ci.yml for the CI service).
+//! When unset, each test prints SKIPPED and returns — CI always sets it, so a
+//! green CI run here means the tests really executed.
+
+use serde_json::{json, Value};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::PgPool;
+use std::net::SocketAddr;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use uuid::Uuid;
+
+use risk_management::{auth::hash_password, config::AppConfig, state::AppState};
+
+const PASSWORD: &str = "integration-password-1";
+
+struct TestServer {
+    addr: SocketAddr,
+    pool: PgPool,
+    task: tokio::task::JoinHandle<()>,
+}
+
+struct Resp {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Resp {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+async fn start() -> Option<TestServer> {
+    let url = std::env::var("TEST_DATABASE_URL").ok()?;
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&url)
+        .await
+        .expect("connect TEST_DATABASE_URL");
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("run migrations");
+    let config = AppConfig {
+        database_url: url,
+        jwt_secret: "integration-test-secret-not-for-production".to_string(),
+        bind_addr: "127.0.0.1:0".to_string(),
+        frontend_dir: "./frontend".to_string(),
+        cookie_secure: false,
+        token_ttl_hours: 12,
+        cors_origin: None,
+        trust_proxy_headers: false,
+    };
+    let app = risk_management::build_router(AppState::new(pool.clone(), config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Some(TestServer { addr, pool, task })
+}
+
+async fn http(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    body: Option<&Value>,
+) -> Resp {
+    let mut stream = TcpStream::connect(addr).await.expect("connect server");
+    let body_str = body.map(|b| b.to_string()).unwrap_or_default();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAccept: application/json\r\n"
+    );
+    if let Some(c) = cookie {
+        req.push_str(&format!("Cookie: {c}\r\n"));
+    }
+    if body.is_some() {
+        req.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body_str.len()
+        ));
+    }
+    req.push_str("\r\n");
+    req.push_str(&body_str);
+    stream.write_all(req.as_bytes()).await.expect("write request");
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await.expect("read response");
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let (head, resp_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let mut lines = head.lines();
+    let status: u16 = lines
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let headers = lines
+        .filter_map(|l| {
+            l.split_once(':')
+                .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string()))
+        })
+        .collect();
+    Resp {
+        status,
+        headers,
+        body: resp_body.to_string(),
+    }
+}
+
+fn cookie_of(resp: &Resp) -> String {
+    resp.header("set-cookie")
+        .expect("set-cookie header")
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string()
+}
+
+fn expect_status(resp: &Resp, want: u16, ctx: &str) {
+    assert_eq!(
+        resp.status, want,
+        "{ctx}: expected HTTP {want}, got {} body={}",
+        resp.status, resp.body
+    );
+}
+
+/// Create a user directly in the DB. Returns (id, email).
+async fn make_user(pool: &PgPool, role: &str, scope_mode: &str) -> (Uuid, String) {
+    let email = format!("u-{}@test.local", Uuid::new_v4());
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (email, full_name, password_hash, role, scope_mode) \
+         VALUES ($1, 'Test User', $2, $3, $4) RETURNING id",
+    )
+    .bind(&email)
+    .bind(hash_password(PASSWORD).expect("hash"))
+    .bind(role)
+    .bind(scope_mode)
+    .fetch_one(pool)
+    .await
+    .expect("insert user");
+    (id, email)
+}
+
+async fn login_cookie(addr: SocketAddr, email: &str, password: &str) -> String {
+    let resp = http(
+        addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(&json!({ "email": email, "password": password })),
+    )
+    .await;
+    expect_status(&resp, 200, "login");
+    cookie_of(&resp)
+}
+
+struct Geo {
+    governorate_id: Uuid,
+    region_id: Uuid,
+    branch1: Uuid,
+    branch2: Uuid,
+}
+
+async fn make_geo(pool: &PgPool) -> Geo {
+    let suffix = Uuid::new_v4().simple().to_string()[..8].to_string();
+    let governorate_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM governorates ORDER BY code LIMIT 1")
+            .fetch_one(pool)
+            .await
+            .expect("seeded governorate exists");
+    let region_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO regions (governorate_id, name_ar) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(governorate_id)
+    .bind(format!("منطقة اختبار {suffix}"))
+    .fetch_one(pool)
+    .await
+    .expect("insert region");
+    let branch1: Uuid = sqlx::query_scalar(
+        "INSERT INTO branches (governorate_id, region_id, name_ar) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(governorate_id)
+    .bind(region_id)
+    .bind(format!("فرع اختبار 1 {suffix}"))
+    .fetch_one(pool)
+    .await
+    .expect("insert branch1");
+    let branch2: Uuid = sqlx::query_scalar(
+        "INSERT INTO branches (governorate_id, region_id, name_ar) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(governorate_id)
+    .bind(region_id)
+    .bind(format!("فرع اختبار 2 {suffix}"))
+    .fetch_one(pool)
+    .await
+    .expect("insert branch2");
+    Geo {
+        governorate_id,
+        region_id,
+        branch1,
+        branch2,
+    }
+}
+
+/// Create a ticket via HTTP as the given manager. Returns (uuid, public_code).
+async fn make_ticket(
+    addr: SocketAddr,
+    mgr_cookie: &str,
+    geo: &Geo,
+    branch: Uuid,
+    officer_id: Uuid,
+    manager_id: Uuid,
+) -> (String, String) {
+    let resp = http(
+        addr,
+        "POST",
+        "/api/tickets",
+        Some(mgr_cookie),
+        Some(&json!({
+            "governorate_id": geo.governorate_id,
+            "region_id": geo.region_id,
+            "branch_id": branch,
+            "customer_name": "عميل اختبار التكامل",
+            "customer_phone": "01000000000",
+            "financing_type": "تمويل نشاط",
+            "application_no": "APP-1",
+            "application_amount": "150000",
+            "finance_purpose": "شراء بضاعة",
+            "assigned_officer_id": officer_id,
+            "responsible_manager_id": manager_id,
+            "scheduled_visit_date": "2027-01-10",
+            "schedule_reason": "جدولة أولية",
+        })),
+    )
+    .await;
+    expect_status(&resp, 201, "create ticket");
+    let v = resp.json();
+    (
+        v["id"].as_str().expect("ticket id").to_string(),
+        v["public_code"].as_str().expect("public_code").to_string(),
+    )
+}
+
+async fn get_ticket(addr: SocketAddr, cookie: &str, code: &str) -> Resp {
+    http(addr, "GET", &format!("/api/tickets/{code}"), Some(cookie), None).await
+}
+
+fn ticket_status(resp: &Resp) -> String {
+    resp.json()["ticket"]["status"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+// ------------------------------------------------------------------- tests
+#[tokio::test]
+async fn lifecycle_full_workflow() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED lifecycle_full_workflow: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (mgr_id, mgr_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (officer_id, officer_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let geo = make_geo(&srv.pool).await;
+    let mgr = login_cookie(srv.addr, &mgr_email, PASSWORD).await;
+    let off = login_cookie(srv.addr, &officer_email, PASSWORD).await;
+
+    let (_uuid, code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, officer_id, mgr_id).await;
+    let base = format!("/api/tickets/{code}");
+
+    // Availability before admin approval must conflict.
+    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+    expect_status(&r, 409, "availability before approval");
+
+    // Record external admin approval, then customer unavailable.
+    let r = http(srv.addr, "POST", &format!("{base}/record-admin-approval"), Some(&off), Some(&json!({"status":"approved","note":"تم خارج المنصة"}))).await;
+    expect_status(&r, 200, "record admin approval");
+    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"unavailable","note":"مسافر"}))).await;
+    expect_status(&r, 200, "record unavailable");
+    let d = get_ticket(srv.addr, &mgr, &code).await;
+    assert_eq!(ticket_status(&d), "awaiting_reschedule");
+
+    // Manager postpones: new date, history kept (2 schedule rows), availability reset.
+    let r = http(srv.addr, "POST", &format!("{base}/reschedule"), Some(&mgr), Some(&json!({"scheduled_visit_date":"2027-01-17","reason":"العميل غير متاح"}))).await;
+    expect_status(&r, 200, "reschedule");
+    let d = get_ticket(srv.addr, &mgr, &code).await;
+    let v = d.json();
+    assert_eq!(v["schedules"].as_array().expect("schedules").len(), 2, "schedule history kept");
+    assert_eq!(v["ticket"]["scheduled_visit_date"], "2027-01-17");
+    assert_eq!(v["ticket"]["availability_status"], "unknown", "availability reconfirmation required");
+
+    // Reconfirm availability, movement, visit.
+    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+    expect_status(&r, 200, "record available after reschedule");
+    assert_eq!(ticket_status(&get_ticket(srv.addr, &off, &code).await), "scheduled");
+    for (step, want) in [("movement/start", "en_route"), ("visit/start", "visit_in_progress"), ("visit/complete", "visit_completed")] {
+        let r = http(srv.addr, "POST", &format!("{base}/{step}"), Some(&off), Some(&json!({}))).await;
+        expect_status(&r, 200, step);
+        assert_eq!(ticket_status(&get_ticket(srv.addr, &off, &code).await), want, "{step} status");
+    }
+
+    // Report draft + submission v1, correction, resubmission v2.
+    let plain1 = "تقرير اختبار — الإصدار الأول";
+    let r = http(srv.addr, "PUT", &format!("{base}/report-draft"), Some(&off), Some(&json!({"draft_data":{"clientName":"عميل"}}))).await;
+    expect_status(&r, 200, "put draft");
+    let r = http(srv.addr, "POST", &format!("{base}/report/submit"), Some(&off), Some(&json!({"draft_data":{"clientName":"عميل"},"plain_text":plain1,"html_snapshot":"<p>x</p>"}))).await;
+    expect_status(&r, 200, "submit v1");
+    assert_eq!(r.json()["version"], 1);
+    let r = http(srv.addr, "POST", &format!("{base}/review/request-correction"), Some(&mgr), Some(&json!({"comment":"يرجى مراجعة البند الثاني"}))).await;
+    expect_status(&r, 200, "request correction");
+    assert_eq!(ticket_status(&get_ticket(srv.addr, &mgr, &code).await), "correction_requested");
+    let plain2 = "تقرير اختبار — الإصدار الثاني المصحح";
+    let r = http(srv.addr, "POST", &format!("{base}/report/submit"), Some(&off), Some(&json!({"plain_text":plain2,"html_snapshot":"<p>y</p>"}))).await;
+    expect_status(&r, 200, "submit v2");
+    assert_eq!(r.json()["version"], 2);
+    let r = http(srv.addr, "GET", &format!("{base}/report"), Some(&mgr), None).await;
+    expect_status(&r, 200, "get latest report");
+    assert_eq!(r.json()["plain_text"], plain2, "server stores submitted text verbatim");
+    let r = http(srv.addr, "GET", &format!("{base}/reports"), Some(&mgr), None).await;
+    let versions: Vec<Value> = r.json()["reports"].as_array().expect("reports").clone();
+    assert!(versions.iter().any(|x| x["version"] == 1 && x["status"] == "superseded"), "v1 superseded: {versions:?}");
+    assert!(versions.iter().any(|x| x["version"] == 2 && x["status"] == "submitted"), "v2 submitted");
+
+    // Final decision closes the ticket; further officer actions conflict.
+    let r = http(srv.addr, "POST", &format!("{base}/review/final-decision"), Some(&mgr), Some(&json!({"final_evaluation_amount":"150000","final_decision":"approved","review_comment":"موافقة"}))).await;
+    expect_status(&r, 200, "final decision");
+    let d = get_ticket(srv.addr, &mgr, &code).await;
+    assert_eq!(ticket_status(&d), "closed");
+    assert!(d.json()["ticket"]["final_evaluation_amount"].as_str().unwrap_or("").contains("150000"));
+    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+    expect_status(&r, 409, "closed ticket rejects officer actions");
+
+    // Activity log is chronological and complete.
+    let actions: Vec<&str> = d.json()["activities"]
+        .as_array().expect("activities")
+        .iter()
+        .filter_map(|a| a["action"].as_str())
+        .collect();
+    for want in ["created", "admin_approval_recorded", "availability_recorded", "rescheduled", "movement_started", "visit_started", "visit_completed", "report_submitted", "correction_requested", "final_decision_recorded"] {
+        assert!(actions.contains(&want), "activity {want} present in {actions:?}");
+    }
+
+    // Audit history rows cannot be UPDATEd (migration 03 triggers).
+    let ticket_uuid: Uuid = code_id(&d);
+    let upd = sqlx::query("UPDATE ticket_activities SET action = 'tampered' WHERE ticket_id = $1")
+        .bind(ticket_uuid)
+        .execute(&srv.pool)
+        .await;
+    assert!(upd.is_err(), "UPDATE on ticket_activities must be blocked");
+    let upd2 = sqlx::query("UPDATE audit_logs SET action = 'tampered' WHERE entity_id = $1")
+        .bind(ticket_uuid.to_string())
+        .execute(&srv.pool)
+        .await;
+    assert!(upd2.is_err(), "UPDATE on audit_logs must be blocked");
+
+    srv.task.abort();
+}
+
+fn code_id(detail: &Resp) -> Uuid {
+    detail.json()["ticket"]["id"].as_str().expect("id").parse().expect("uuid")
+}
+
+#[tokio::test]
+async fn role_matrix_officers() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED role_matrix_officers: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (mgr_id, mgr_email) = make_user(&srv.pool, "risk_supervisor", "national").await;
+    let (officer_a, email_a) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let (_officer_b, email_b) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let (senior_id, senior_email) = make_user(&srv.pool, "senior_risk_officer", "scoped").await;
+    let geo = make_geo(&srv.pool).await;
+    let mgr = login_cookie(srv.addr, &mgr_email, PASSWORD).await;
+    let cook_a = login_cookie(srv.addr, &email_a, PASSWORD).await;
+    let cook_b = login_cookie(srv.addr, &email_b, PASSWORD).await;
+    let cook_senior = login_cookie(srv.addr, &senior_email, PASSWORD).await;
+
+    let (ticket_uuid, code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, officer_a, mgr_id).await;
+
+    // Assigned officer (by code and by UUID) and assigned senior (own ticket) work.
+    expect_status(&get_ticket(srv.addr, &cook_a, &code).await, 200, "officer A by code");
+    expect_status(&get_ticket(srv.addr, &cook_a, &ticket_uuid).await, 200, "officer A by uuid");
+    let (_su, senior_code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, senior_id, mgr_id).await;
+    expect_status(&get_ticket(srv.addr, &cook_senior, &senior_code).await, 200, "senior own ticket");
+
+    // Unassigned officer/senior: uniform 404 on every ticket-scoped surface.
+    expect_status(&get_ticket(srv.addr, &cook_b, &code).await, 404, "officer B detail");
+    expect_status(&get_ticket(srv.addr, &cook_senior, &code).await, 404, "unassigned senior detail");
+    let r = http(srv.addr, "PUT", &format!("/api/tickets/{code}/report-draft"), Some(&cook_b), Some(&json!({"draft_data":{}}))).await;
+    expect_status(&r, 404, "officer B draft");
+    let r = http(srv.addr, "POST", &format!("/api/tickets/{code}/report/submit"), Some(&cook_b), Some(&json!({"plain_text":"x"}))).await;
+    expect_status(&r, 404, "officer B submit");
+    let r = http(srv.addr, "POST", &format!("/api/tickets/{code}/movement/start"), Some(&cook_b), Some(&json!({}))).await;
+    expect_status(&r, 404, "officer B movement");
+    let r = http(srv.addr, "GET", &format!("/api/tickets/{code}/activities"), Some(&cook_b), None).await;
+    expect_status(&r, 404, "officer B activities");
+
+    // Lists are scoped server-side.
+    let r = http(srv.addr, "GET", "/api/tickets?limit=200", Some(&cook_b), None).await;
+    expect_status(&r, 200, "officer B list");
+    assert!(!r.body.contains(&code), "officer B list must not contain A's ticket");
+    let r = http(srv.addr, "GET", "/api/tickets?limit=200", Some(&cook_a), None).await;
+    assert!(r.body.contains(&code), "officer A list contains own ticket");
+
+    // Officers cannot create tickets or use the directory.
+    let r = http(srv.addr, "POST", "/api/tickets", Some(&cook_a), Some(&json!({}))).await;
+    expect_status(&r, 403, "officer create ticket");
+    let r = http(srv.addr, "GET", "/api/users", Some(&cook_a), None).await;
+    expect_status(&r, 403, "officer user directory");
+
+    srv.task.abort();
+}
+
+#[tokio::test]
+async fn role_matrix_management_equal() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED role_matrix_management_equal: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (officer_id, officer_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let off = login_cookie(srv.addr, &officer_email, PASSWORD).await;
+    let geo = make_geo(&srv.pool).await;
+
+    for role in ["risk_team_leader", "risk_supervisor", "risk_area_manager", "risk_department_manager"] {
+        let (mgr_id, mgr_email) = make_user(&srv.pool, role, "national").await;
+        let mgr = login_cookie(srv.addr, &mgr_email, PASSWORD).await;
+        let (_u, code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, officer_id, mgr_id).await;
+        let base = format!("/api/tickets/{code}");
+        expect_status(&get_ticket(srv.addr, &mgr, &code).await, 200, &format!("{role} views ticket"));
+
+        let r = http(srv.addr, "POST", &format!("{base}/record-admin-approval"), Some(&off), Some(&json!({"status":"approved"}))).await;
+        expect_status(&r, 200, &format!("{role}: officer approval"));
+        let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+        expect_status(&r, 200, &format!("{role}: officer availability"));
+        let r = http(srv.addr, "POST", &format!("{base}/visit/start"), Some(&off), Some(&json!({}))).await;
+        expect_status(&r, 200, &format!("{role}: visit start"));
+        let r = http(srv.addr, "POST", &format!("{base}/visit/complete"), Some(&off), Some(&json!({}))).await;
+        expect_status(&r, 200, &format!("{role}: visit complete"));
+        let r = http(srv.addr, "POST", &format!("{base}/review/final-decision"), Some(&mgr), Some(&json!({"final_evaluation_amount":"90000","final_decision":"approved"}))).await;
+        expect_status(&r, 200, &format!("{role}: final decision"));
+        assert_eq!(ticket_status(&get_ticket(srv.addr, &mgr, &code).await), "closed", "{role} closed");
+    }
+    srv.task.abort();
+}
+
+#[tokio::test]
+async fn scoped_manager_isolation() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED scoped_manager_isolation: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (officer_id, _oe) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let (scoped_id, scoped_email) = make_user(&srv.pool, "risk_area_manager", "scoped").await;
+    let geo = make_geo(&srv.pool).await;
+    sqlx::query("INSERT INTO user_scopes (user_id, governorate_id, region_id, branch_id) VALUES ($1, $2, $3, $4)")
+        .bind(scoped_id)
+        .bind(geo.governorate_id)
+        .bind(geo.region_id)
+        .bind(geo.branch1)
+        .execute(&srv.pool)
+        .await
+        .expect("insert scope");
+    let dept = login_cookie(srv.addr, &dept_email, PASSWORD).await;
+    let scoped = login_cookie(srv.addr, &scoped_email, PASSWORD).await;
+
+    let (_u1, code1) = make_ticket(srv.addr, &dept, &geo, geo.branch1, officer_id, dept_id).await;
+    let (_u2, code2) = make_ticket(srv.addr, &dept, &geo, geo.branch2, officer_id, dept_id).await;
+
+    expect_status(&get_ticket(srv.addr, &scoped, &code1).await, 200, "scoped mgr in-scope detail");
+    expect_status(&get_ticket(srv.addr, &scoped, &code2).await, 404, "scoped mgr out-of-scope detail hidden");
+    let r = http(srv.addr, "GET", "/api/tickets?limit=200", Some(&scoped), None).await;
+    expect_status(&r, 200, "scoped mgr list");
+    assert!(r.body.contains(&code1) && !r.body.contains(&code2), "scoped list filters by geography");
+    let r = http(srv.addr, "POST", &format!("/api/tickets/{code2}/reschedule"), Some(&scoped), Some(&json!({"scheduled_visit_date":"2027-02-01"}))).await;
+    expect_status(&r, 404, "scoped mgr cannot reschedule out-of-scope");
+
+    // Scoped manager cannot create tickets outside scope; national can.
+    let r = http(srv.addr, "POST", "/api/tickets", Some(&scoped), Some(&json!({
+        "governorate_id": geo.governorate_id, "region_id": geo.region_id, "branch_id": geo.branch2,
+        "customer_name": "خارج النطاق", "assigned_officer_id": officer_id,
+    }))).await;
+    expect_status(&r, 403, "scoped mgr create out-of-scope");
+
+    srv.task.abort();
+}
+
+#[tokio::test]
+async fn auth_flow_and_revocation() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED auth_flow_and_revocation: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (_id, email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+
+    let r = http(srv.addr, "POST", "/api/auth/login", None, Some(&json!({"email":email,"password":"wrong-password"}))).await;
+    expect_status(&r, 401, "wrong password");
+    let r = http(srv.addr, "POST", "/api/auth/login", None, Some(&json!({"email":"nobody@test.local","password":"whatever-123"}))).await;
+    expect_status(&r, 401, "unknown email");
+
+    let cookie1 = login_cookie(srv.addr, &email, PASSWORD).await;
+    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie1), None).await, 200, "me with cookie");
+
+    let r = http(srv.addr, "POST", "/api/auth/change-password", Some(&cookie1), Some(&json!({"current_password":"nope-nope-nope","new_password":"new-password-123"}))).await;
+    expect_status(&r, 401, "change with wrong current");
+    let r = http(srv.addr, "POST", "/api/auth/change-password", Some(&cookie1), Some(&json!({"current_password":PASSWORD,"new_password":"new-password-123"}))).await;
+    expect_status(&r, 200, "change password");
+    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie1), None).await, 401, "old token revoked after change");
+
+    let cookie2 = login_cookie(srv.addr, &email, "new-password-123").await;
+    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie2), None).await, 200, "re-login works");
+    let r = http(srv.addr, "POST", "/api/auth/logout", Some(&cookie2), Some(&json!({}))).await;
+    expect_status(&r, 200, "logout");
+    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie2), None).await, 401, "token revoked after logout");
+
+    srv.task.abort();
+}
+
+#[tokio::test]
+async fn user_admin_permissions_and_redaction() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED user_admin_permissions_and_redaction: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (_dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (_tl_id, tl_email) = make_user(&srv.pool, "risk_team_leader", "national").await;
+    let dept = login_cookie(srv.addr, &dept_email, PASSWORD).await;
+    let tl = login_cookie(srv.addr, &tl_email, PASSWORD).await;
+
+    let new_email = format!("created-{}@test.local", Uuid::new_v4());
+    let r = http(srv.addr, "POST", "/api/users", Some(&dept), Some(&json!({
+        "email": new_email, "full_name": "Created User", "password": "created-password-1",
+        "role": "risk_officer", "scope_mode": "scoped", "phone": "01012345678", "scopes": [],
+    }))).await;
+    expect_status(&r, 201, "dept manager creates user");
+    let r = http(srv.addr, "POST", "/api/users", Some(&tl), Some(&json!({
+        "email": format!("x-{}@test.local", Uuid::new_v4()), "full_name": "X", "password": "created-password-1", "role": "risk_officer",
+    }))).await;
+    expect_status(&r, 403, "team leader cannot create users");
+
+    let r = http(srv.addr, "GET", "/api/users", Some(&dept), None).await;
+    expect_status(&r, 200, "dept lists users");
+    let entry = r.json()["users"].as_array().expect("users").iter().find(|u| u["email"] == new_email).expect("created user listed");
+    assert_eq!(entry["phone"], "01012345678", "dept manager sees phone");
+    let r = http(srv.addr, "GET", "/api/users", Some(&tl), None).await;
+    let entry = r.json()["users"].as_array().expect("users").iter().find(|u| u["email"] == new_email).expect("created user listed for tl");
+    assert_eq!(entry["phone"], "", "non-privileged manager does not see phone");
+
+    srv.task.abort();
+}
+
+#[tokio::test]
+async fn security_headers_present() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED security_headers_present: TEST_DATABASE_URL not set");
+        return;
+    };
+    let api = http(srv.addr, "GET", "/api/health", None, None).await;
+    expect_status(&api, 200, "health");
+    assert_eq!(api.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(api.header("x-frame-options"), Some("DENY"));
+    assert_eq!(api.header("cache-control"), Some("no-store"));
+
+    let page = http(srv.addr, "GET", "/login.html", None, None).await;
+    expect_status(&page, 200, "login page");
+    let csp = page.header("content-security-policy").unwrap_or("");
+    assert!(csp.contains("default-src 'self'"), "platform CSP present: {csp}");
+
+    let reporting = http(srv.addr, "GET", "/reporting/index.html", None, None).await;
+    expect_status(&reporting, 200, "reporting page");
+    assert_eq!(reporting.header("x-content-type-options"), Some("nosniff"));
+    assert!(reporting.header("content-security-policy").is_none(), "vendored reporting exempt from platform CSP");
+
+    srv.task.abort();
+}

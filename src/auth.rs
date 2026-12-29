@@ -268,7 +268,7 @@ pub async fn login(
     headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<Response> {
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     let email = req.email.trim().to_lowercase();
     if email.is_empty() || req.password.is_empty() {
         return Err(ApiError::bad_request("email and password are required"));
@@ -344,7 +344,13 @@ pub async fn logout(
     headers: HeaderMap,
     user: AuthUser,
 ) -> ApiResult<Response> {
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
+    // Logout revokes ALL sessions for this user (stateless JWTs are otherwise
+    // valid until expiry): bump token_version so every issued token dies here.
+    let _ = sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE id = $1")
+        .bind(user.id)
+        .execute(&state.pool)
+        .await;
     let _ = audit::record(&state.pool, Some(user.id), "auth_logout", "user", &user.id.to_string(), json!({}), &ip).await;
     let mut response = Json(json!({ "ok": true })).into_response();
     response.headers_mut().append(
@@ -371,7 +377,7 @@ pub async fn change_password(
     Json(req): Json<ChangePasswordRequest>,
 ) -> ApiResult<Response> {
     assert_password_policy(&req.new_password)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     let row = sqlx::query("SELECT password_hash FROM users WHERE id = $1")
         .bind(user.id)
         .fetch_optional(&state.pool)

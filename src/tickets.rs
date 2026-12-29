@@ -216,12 +216,14 @@ pub(crate) async fn fetch_ticket_for_update(conn: &mut sqlx::PgConnection, id: U
 
 // ---------------------------------------------------------------- permissions
 /// Officers: only their assigned tickets. Management: national or in-scope geography.
+/// Access-denied ticket lookups return 404 (not 403) so ticket codes cannot be
+/// used as an existence oracle by users who have no right to see the ticket.
 pub async fn assert_can_view(pool: &sqlx::PgPool, user: &AuthUser, ticket: &Ticket) -> ApiResult<()> {
     if user.is_officer() {
         if ticket.assigned_officer_id == user.id {
             return Ok(());
         }
-        return Err(ApiError::forbidden("this ticket is not assigned to you"));
+        return Err(ApiError::not_found("ticket not found"));
     }
     if user.is_national() {
         return Ok(());
@@ -230,7 +232,7 @@ pub async fn assert_can_view(pool: &sqlx::PgPool, user: &AuthUser, ticket: &Tick
     if management_can_view(false, &scopes, &ticket.geo()) {
         Ok(())
     } else {
-        Err(ApiError::forbidden("this ticket is outside your geographic scope"))
+        Err(ApiError::not_found("ticket not found"))
     }
 }
 
@@ -238,7 +240,7 @@ pub fn assert_assigned_officer(user: &AuthUser, ticket: &Ticket) -> ApiResult<()
     if user.is_officer() && ticket.assigned_officer_id == user.id {
         Ok(())
     } else {
-        Err(ApiError::forbidden("only the assigned Risk Officer may perform this action"))
+        Err(ApiError::not_found("ticket not found"))
     }
 }
 
@@ -486,7 +488,7 @@ pub async fn create_ticket(
             .map_err(ApiError::from)?;
     }
 
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "created", &json!({
         "public_code": public_code,
         "assigned_officer_id": req.assigned_officer_id,
@@ -752,7 +754,7 @@ pub async fn assign_ticket(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, action, &json!({
         "from_officer_id": ticket.assigned_officer_id,
         "to_officer_id": req.assigned_officer_id,
@@ -810,7 +812,7 @@ pub async fn reschedule_ticket(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "rescheduled", &json!({
         "previous_date": ticket.scheduled_visit_date.map(|d| d.to_string()),
         "new_date": date.to_string(),
@@ -867,7 +869,7 @@ pub async fn record_admin_approval(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "admin_approval_recorded", &json!({ "status": req.status, "note": note }))
         .await
         .map_err(ApiError::from)?;
@@ -920,7 +922,7 @@ pub async fn record_availability(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "availability_recorded", &json!({
         "status": req.status, "note": note, "scheduled_date": ticket.scheduled_visit_date.map(|d| d.to_string()),
     }))
@@ -933,6 +935,7 @@ pub async fn record_availability(
     Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn officer_transition(
     state: &AppState,
     headers: &HeaderMap,
@@ -957,7 +960,7 @@ async fn officer_transition(
     audit::ticket_activity(&mut tx, ticket_id, user.id, activity, &json!({ "from_status": ticket.status }))
         .await
         .map_err(ApiError::from)?;
-    let ip = client_ip(headers);
+    let ip = client_ip(headers, state.config.trust_proxy_headers);
     audit::record_conn(&mut tx, Some(user.id), audit_action, "ticket", &ticket_id.to_string(), &json!({}), &ip)
         .await
         .map_err(ApiError::from)?;
@@ -1042,7 +1045,7 @@ pub async fn add_note(
             .await
             .map_err(ApiError::from)?;
     }
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "note_added", &json!({ "note": note }))
         .await
         .map_err(ApiError::from)?;
@@ -1080,7 +1083,7 @@ pub async fn request_correction(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "correction_requested", &json!({ "comment": comment }))
         .await
         .map_err(ApiError::from)?;
@@ -1129,7 +1132,7 @@ pub async fn final_decision(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "final_decision_recorded", &json!({
         "final_evaluation_amount": amount, "final_decision": decision,
     }))
@@ -1165,7 +1168,7 @@ pub async fn cancel_ticket(
         .execute(&mut *tx)
         .await
         .map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "ticket_cancelled", &json!({ "reason": reason, "from_status": ticket.status }))
         .await
         .map_err(ApiError::from)?;

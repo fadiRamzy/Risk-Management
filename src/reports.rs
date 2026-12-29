@@ -153,7 +153,7 @@ pub async fn submit_report(
         .await
         .map_err(ApiError::from)?;
 
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::ticket_activity(&mut tx, ticket_id, user.id, "report_submitted", &json!({ "version": new_version, "source": source }))
         .await
         .map_err(ApiError::from)?;

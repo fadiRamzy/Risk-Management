@@ -13,12 +13,63 @@ pub mod tickets;
 pub mod users;
 
 use axum::{
+    extract::State,
     routing::{get, post},
     Router,
 };
 use tower_http::{cors::CorsLayer, services::ServeDir, trace::TraceLayer};
 
 use state::AppState;
+
+/// Security response headers for every response (API + static frontend).
+/// - `nosniff` / frame-deny / referrer-policy everywhere.
+/// - API responses are never cached (`Cache-Control: no-store`).
+/// - Content-Security-Policy is applied to platform pages but NOT to the
+///   vendored `/reporting/` module (legacy inline scripts/fonts/CDN assets
+///   are preserved exactly; see docs/REPORTING_PROVENANCE.md).
+/// - HSTS only when cookies are Secure (i.e. behind HTTPS).
+async fn security_headers(
+    State(state): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path().to_string();
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::header::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        axum::http::header::X_FRAME_OPTIONS,
+        axum::http::header::HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        axum::http::header::HeaderValue::from_static("no-referrer"),
+    );
+    if path.starts_with("/api/") {
+        headers.insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::header::HeaderValue::from_static("no-store"),
+        );
+    }
+    if !path.starts_with("/reporting/") {
+        headers.insert(
+            axum::http::header::CONTENT_SECURITY_POLICY,
+            axum::http::header::HeaderValue::from_static(
+                "default-src 'self'; script-src 'self' 'unsafe-inline';                  style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;                  font-src 'self' https://fonts.gstatic.com; img-src 'self' data:;                  connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            ),
+        );
+    }
+    if state.config.cookie_secure {
+        headers.insert(
+            axum::http::header::STRICT_TRANSPORT_SECURITY,
+            axum::http::header::HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+    response
+}
 
 /// Build the full HTTP router: JSON API under `/api/*`, static frontend otherwise.
 pub fn build_router(state: AppState) -> Router {
@@ -71,5 +122,9 @@ pub fn build_router(state: AppState) -> Router {
 
     router
         .fallback_service(ServeDir::new(frontend_dir))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security_headers,
+        ))
         .with_state(state)
 }

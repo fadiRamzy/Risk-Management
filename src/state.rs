@@ -57,8 +57,13 @@ impl AppState {
     }
 }
 
-/// Best-effort client IP from proxy headers (single value, truncated), else "unknown".
-pub fn client_ip(headers: &axum::http::HeaderMap) -> String {
+/// Client IP for rate-limiting/audit. Proxy headers are honored ONLY when
+/// `trust_proxy_headers` is enabled (i.e. deployed behind a trusted proxy that
+/// strips/sets them); otherwise returns "unknown" so direct clients cannot spoof.
+pub fn client_ip(headers: &axum::http::HeaderMap, trust_proxy_headers: bool) -> String {
+    if !trust_proxy_headers {
+        return "unknown".to_string();
+    }
     if let Some(v) = headers.get("x-forwarded-for") {
         if let Ok(s) = v.to_str() {
             if let Some(first) = s.split(',').next() {

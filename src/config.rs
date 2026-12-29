@@ -12,6 +12,9 @@ pub struct AppConfig {
     pub token_ttl_hours: i64,
     /// Optional single CORS origin for split deployments (empty = same-origin only).
     pub cors_origin: Option<String>,
+    /// Trust X-Forwarded-For / X-Real-IP for client IP (login limiter + audit).
+    /// Enable ONLY when all traffic arrives via your own trusted reverse proxy.
+    pub trust_proxy_headers: bool,
 }
 
 impl AppConfig {
@@ -39,6 +42,9 @@ impl AppConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(12),
             cors_origin: std::env::var("CORS_ORIGIN").ok().filter(|v| !v.trim().is_empty()),
+            trust_proxy_headers: std::env::var("TRUST_PROXY_HEADERS")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false),
         }
     }
 }

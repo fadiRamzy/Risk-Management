@@ -75,8 +75,8 @@ pub struct TicketGeo {
 /// Pure scope match. Mirrored by the `EXISTS` clause in ticket list SQL.
 pub fn scope_matches(scope: &GeoScope, ticket: &TicketGeo) -> bool {
     scope.governorate_id == ticket.governorate_id
-        && scope.region_id.map_or(true, |r| Some(r) == ticket.region_id)
-        && scope.branch_id.map_or(true, |b| b == ticket.branch_id)
+        && scope.region_id.is_none_or(|r| Some(r) == ticket.region_id)
+        && scope.branch_id.is_none_or(|b| b == ticket.branch_id)
 }
 
 /// Management visibility: national scope sees everything; otherwise any scope may match.

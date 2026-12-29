@@ -197,7 +197,7 @@ pub async fn create_user(
     .map_err(ApiError::from)?;
     let new_id: Uuid = row.try_get("id").map_err(ApiError::from)?;
     insert_scopes(&mut tx, new_id, &scopes).await.map_err(ApiError::from)?;
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::record_conn(&mut tx, Some(user.id), "user_created", "user", &new_id.to_string(), &json!({ "email": email, "role": role.as_str() }), &ip)
         .await
         .map_err(ApiError::from)?;
@@ -354,7 +354,7 @@ pub async fn update_user(
         insert_scopes(&mut tx, id, scopes).await.map_err(ApiError::from)?;
     }
 
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::record_conn(&mut tx, Some(user.id), "user_updated", "user", &id.to_string(), &json!({ "revoked_sessions": revoke_sessions }), &ip)
         .await
         .map_err(ApiError::from)?;
@@ -394,7 +394,7 @@ pub async fn set_password(
     if updated.rows_affected() == 0 {
         return Err(ApiError::not_found("user not found"));
     }
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
     let _ = audit::record(&state.pool, Some(user.id), "user_password_reset", "user", &id.to_string(), json!({}), &ip).await;
     Ok(Json(json!({ "ok": true })))
 }

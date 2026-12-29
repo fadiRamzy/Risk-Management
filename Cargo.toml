@@ -5,7 +5,7 @@ edition = "2021"
 description = "Centralized Risk Management platform (Rust + PostgreSQL) with the preserved cash reporting module"
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "io-util"] }
 axum = { version = "0.8", features = ["json"] }
 tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
 sqlx = { version = "0.8", default-features = false, features = [
