@@ -1,40 +1,111 @@
-# Central PostgreSQL for local development / single-host deployment.
-# Production must additionally provide: TLS to the app, automated backups/PITR,
-# restricted network access to the DB, and secrets from a secrets manager.
-# See docs/DEPLOYMENT.md for the full production runbook (including
-# scripts/backup.sh and scripts/restore-check.sh).
+# Local / single-host stack: PostgreSQL + migrations + app.
+#
+# Privilege model (mirrors docker-compose.staging.yml): the database is
+# OWNED by the migrator role (risk_migrator — bootstrap superuser used only
+# by the one-off `migrate`/`harden` steps), while the long-running app
+# connects as the restricted runtime role risk_app (SELECT/INSERT/UPDATE via
+# default privileges; no DELETE, no DDL). All secrets are REQUIRED via .env
+# (see .env.example) — compose fails closed when they are missing; there are
+# no default/fallback credentials. The app never connects as the superuser.
+#
+# Start:
+#   cp .env.example .env        # fill POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD, JWT_SECRET
+#   docker compose up -d --build  # db -> migrate -> harden -> app on 127.0.0.1:8080
+# Bootstrap the first department manager (first login must change the password):
+#   docker compose exec app /app/risk-management create-user \
+#     --email ... --name "..." --role risk_department_manager --scope-mode national \
+#     --password '...'   # prefer RISK_BOOTSTRAP_PASSWORD env over --password
+#
+# Upgrading: volumes created by older revisions of this file were initialized
+# with a single risk_app superuser and are incompatible with the split-role
+# model (risk_migrator does not exist in them). Recreate the volume
+# (`docker compose down -v`, data loss) or provision roles manually per
+# docs/DEPLOYMENT.md §4.
+#
+# Production must additionally provide: TLS in front of the app (set
+# COOKIE_SECURE=true), automated backups/PITR, restricted network access to
+# the DB, and secrets from a secrets manager. See docs/DEPLOYMENT.md.
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: risk_app
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}
+      # Bootstrap/owner role: owns the database; used by init + migrate only.
+      POSTGRES_USER: risk_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD (migrator) must be set in .env (openssl rand -hex 32)}
+      # Consumed by staging/db-init/10-create-app-role.sh to create risk_app.
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD (runtime role) must be set in .env (openssl rand -hex 32)}
       POSTGRES_DB: risk_management
+    # Localhost-only: for host-side backup/restore tooling. Never publish
+    # this port beyond the host.
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - risk_pgdata:/var/lib/postgresql/data
+      - ./staging/db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U risk_app -d risk_management"]
+      test: ["CMD-SHELL", "pg_isready -U risk_migrator -d risk_management"]
       interval: 5s
       timeout: 3s
       retries: 10
 
-  # Optional: build & run the Rust app (requires the project Dockerfile).
-  # app:
-  #   build: .
-  #   depends_on:
-  #     db:
-  #       condition: service_healthy
-  #   environment:
-  #     DATABASE_URL: postgres://risk_app:${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}@db:5432/risk_management
-  #     JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
-  #     COOKIE_SECURE: "true"
-  #     BIND_ADDR: 0.0.0.0:8080
-  #     FRONTEND_DIR: /app/frontend
-  #   ports:
-  #     - "8080:8080"
+  # One-off migration runner (owner credentials). The app depends on its
+  # successful completion, so `docker compose up` applies pending migrations
+  # before serving; re-running is idempotent.
+  migrate:
+    build: .
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://risk_migrator:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD (migrator) must be set in .env}@db:5432/risk_management
+    command: ["/app/risk-management", "migrate"]
+
+  # One-off privilege hardening (owner credentials): revokes UPDATE on the
+  # append-only history tables and DELETE/TRUNCATE for the runtime role.
+  # Idempotent; re-applied after every migration run.
+  harden:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD (migrator) must be set in .env}
+    volumes:
+      - ./staging/db-hardening.sql:/opt/db-hardening.sql:ro
+    command: ["psql", "-h", "db", "-U", "risk_migrator", "-d", "risk_management", "-v", "ON_ERROR_STOP=1", "-f", "/opt/db-hardening.sql"]
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      harden:
+        condition: service_completed_successfully
+    environment:
+      # Restricted runtime role — no ownership, no DDL, no DELETE. The
+      # bootstrap superuser (risk_migrator) is never used here.
+      DATABASE_URL: postgres://risk_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD (runtime role) must be set in .env}@db:5432/risk_management
+      # Schema changes are owned by the `migrate` service; the runtime role
+      # must never run boot migrations. Boot verifies applied state read-only
+      # and fails fast if the migrate step was skipped.
+      RM_SKIP_BOOT_MIGRATIONS: "true"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env (openssl rand -hex 64)}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # Set true only when a trusted reverse proxy fronts the app and
+      # overwrites client-supplied X-Forwarded-For.
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      TOKEN_TTL_HOURS: ${TOKEN_TTL_HOURS:-12}
+      BIND_ADDR: 0.0.0.0:8080
+      FRONTEND_DIR: /app/frontend
+      RUST_LOG: ${RUST_LOG:-info}
+    # Localhost-only: public traffic should arrive via a TLS reverse proxy
+    # on the host (or an operator SSH tunnel for a quick look).
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
 
 volumes:
   risk_pgdata:

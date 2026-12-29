@@ -15,12 +15,22 @@ to the existing Telegram group; the platform records the final evaluation/decisi
 Prerequisites: Rust stable (`cargo`), PostgreSQL 16 (or Docker).
 
 ```bash
-cp .env.example .env        # set DATABASE_URL + JWT_SECRET (openssl rand -hex 64)
-docker compose up -d db     # PostgreSQL on 127.0.0.1:5432
-cargo run -- create-user --email boss@cash-eg.org --name "Risk Department Manager" \
+cp .env.example .env        # fill POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD, JWT_SECRET (openssl rand -hex 32/64)
+docker compose up -d --build  # PostgreSQL + migrations + app on http://127.0.0.1:8080 (all secrets required; no defaults)
+docker compose exec app /app/risk-management create-user --email boss@cash-eg.org --name "Risk Department Manager" \
   --role risk_department_manager --scope-mode national --password 'CHANGE_ME'
-cargo run                   # applies migrations, serves http://0.0.0.0:8080
 ```
+
+The first login with that bootstrap password must change it (enforced server-side).
+The database is owned by the migrator role `risk_migrator` (migrations only); the app
+connects as the restricted runtime role `risk_app` — see the header of
+`docker-compose.yml`. Upgrading an older checkout's data volume: recreate it with
+`docker compose down -v` (data loss) or provision roles per `docs/DEPLOYMENT.md` §4.
+
+Host development alternative: `docker compose up -d db && docker compose run --rm migrate`,
+then run `cargo run` with the restricted URL from `.env.example`
+(`DATABASE_URL=postgres://risk_app:<POSTGRES_APP_PASSWORD>@127.0.0.1:5432/risk_management`
+and `RM_SKIP_BOOT_MIGRATIONS=true`).
 
 Then sign in at `http://localhost:8080/login.html`, create regions/branches under
 **الهيكل الجغرافي**, create officer accounts under **المستخدمون**, and create visit
