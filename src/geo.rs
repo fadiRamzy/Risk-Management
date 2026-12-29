@@ -2,7 +2,6 @@
 //! Reads are available to any authenticated user; writes require management
 //! (governorate creation is restricted to the Risk Department Manager).
 
-use sqlx::Row;
 use axum::{
     extract::{Query, State},
     http::StatusCode,
@@ -10,6 +9,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::Row;
 use uuid::Uuid;
 
 use crate::{
