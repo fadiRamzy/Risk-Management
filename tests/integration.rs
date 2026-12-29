@@ -1112,12 +1112,10 @@ async fn restricted_runtime_role_privileges() {
     let password = "restricted-test-password-1";
     let setup = &srv.pool;
 
-    sqlx::query(&format!(
-        "CREATE ROLE {role} LOGIN PASSWORD '{password}'"
-    ))
-    .execute(setup)
-    .await
-    .expect("create throwaway role");
+    sqlx::query(&format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"))
+        .execute(setup)
+        .await
+        .expect("create throwaway role");
     for grant in [
         format!("GRANT USAGE ON SCHEMA public TO {role}"),
         format!(
@@ -1156,11 +1154,10 @@ async fn restricted_runtime_role_privileges() {
         .expect("restricted role INSERT audit_logs");
 
     // History modification: denied at the privilege layer.
-    let upd = sqlx::query(
-        "UPDATE audit_logs SET action = 'x' WHERE action = 'restricted_role_probe'",
-    )
-    .execute(&pool)
-    .await;
+    let upd =
+        sqlx::query("UPDATE audit_logs SET action = 'x' WHERE action = 'restricted_role_probe'")
+            .execute(&pool)
+            .await;
     assert!(upd.is_err(), "restricted role must not UPDATE history");
     let del = sqlx::query("DELETE FROM audit_logs WHERE action = 'restricted_role_probe'")
         .execute(&pool)
