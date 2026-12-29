@@ -33,7 +33,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy
+        run: |
+          set -uo pipefail
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
+          ec=${PIPESTATUS[0]}
+          python3 scripts/ci-annotate.py /tmp/clippy.log || true
+          exit $ec
 
   unit:
     name: Build + unit tests
@@ -42,7 +48,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --lib --bins
+      - name: Unit tests
+        run: |
+          set -uo pipefail
+          cargo test --lib --bins 2>&1 | tee /tmp/unit.log
+          ec=${PIPESTATUS[0]}
+          python3 scripts/ci-annotate.py /tmp/unit.log || true
+          exit $ec
       - name: Upload Cargo.lock
         uses: actions/upload-artifact@v4
         with:
@@ -75,7 +87,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --test integration -- --nocapture
+      - name: Integration tests
+        run: |
+          set -uo pipefail
+          cargo test --test integration -- --nocapture 2>&1 | tee /tmp/integration.log
+          ec=${PIPESTATUS[0]}
+          python3 scripts/ci-annotate.py /tmp/integration.log || true
+          exit $ec
 
   frontend:
     name: Frontend JS syntax
@@ -105,3 +123,26 @@ jobs:
           git checkout -q FETCH_HEAD
           git rev-parse HEAD
       - run: python3 scripts/verify-provenance.py /tmp/cash-src frontend/reporting docs/reporting-provenance.json docs/reporting-integration.diff
+
+  lockfile:
+    name: Commit Cargo.lock
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo generate-lockfile
+      - name: Commit Cargo.lock if changed
+        run: |
+          if [ -z "$(git status --porcelain Cargo.lock)" ]; then
+            echo "Cargo.lock unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "chore: add Cargo.lock"
+          git push
