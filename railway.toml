@@ -1,0 +1,22 @@
+# Railway service configuration for the Risk-Management app service (DEMO deployment).
+# Applies to deployments of the app service from this repo (CLI `railway up` or
+# GitHub autodeploys). The PostgreSQL service is the Railway-managed template,
+# added separately to the same project — it does not read this file.
+# Full runbook: docs/RAILWAY_DEMO.md. Environment variables/secrets are NOT
+# defined here — they live only in Railway service variables.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+# Runs before the app container starts, inside the project private network,
+# with the service variables present. Mirrors the Compose sequence:
+# migrate as risk_migrator -> privilege hardening -> app as risk_app.
+preDeployCommand = ["/app/scripts/railway-predeploy.sh"]
+# Binds $BIND_ADDR from Railway's $PORT, then execs the app binary.
+startCommand = "/app/scripts/railway-start.sh"
+healthcheckPath = "/api/health"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
