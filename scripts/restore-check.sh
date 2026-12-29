@@ -50,7 +50,7 @@ if [ -n "${DATABASE_URL:-}" ] && [ -z "${PGHOST:-}" ]; then
     scratch_uri="$(printf '%s' "$DATABASE_URL" | sed -E "s#[^/?]+(\?.*)?$#$SCRATCH\\1#")"
     psql_maint() { psql "$maint_uri" -v ON_ERROR_STOP=1 "$@"; }
     psql_scratch() { psql "$scratch_uri" -v ON_ERROR_STOP=1 "$@"; }
-    restore_backup() { pg_restore --dbname="$scratch_uri" --no-owner --exit-on-error "$backup_file"; }
+    restore_backup() { pg_restore --dbname="$scratch_uri" --no-owner "$backup_file"; }
 else
     psql_maint() { psql -d postgres -v ON_ERROR_STOP=1 "$@"; }
     psql_scratch() { psql -d "$SCRATCH" -v ON_ERROR_STOP=1 "$@"; }
@@ -66,7 +66,26 @@ trap drop_scratch EXIT
 # --- rehearsal ------------------------------------------------------------
 drop_scratch
 psql_maint -q -c "CREATE DATABASE \"$SCRATCH\""
-restore_backup
+
+# Version-skew tolerance: a pg_dump/pg_restore client newer than the server
+# can emit harmless errors for server-unknown SET parameters (observed:
+# PG17+ dumps contain "SET transaction_timeout = 0", rejected by PG16).
+# So do not use --exit-on-error; fail only on other "error:" lines, and let
+# the sanity queries below be the hard gate.
+restore_log="$(mktemp)"
+set +e
+restore_backup > "$restore_log" 2>&1
+restore_rc=$?
+set -e
+cat "$restore_log"
+real_errors="$(grep -E 'error:' "$restore_log" | grep -v 'transaction_timeout' || true)"
+if [ -n "$real_errors" ]; then
+    echo "error: pg_restore reported errors (rc=$restore_rc):" >&2
+    printf '%s\n' "$real_errors" >&2
+    rm -f "$restore_log"
+    exit 1
+fi
+rm -f "$restore_log"
 
 counts="$(psql_scratch -At -c "
 SELECT 'users='        || count(*) FROM users
