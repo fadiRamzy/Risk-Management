@@ -15,19 +15,27 @@ LOC_RE = re.compile(r"^\s*-->\s+(\S+?):(\d+):(\d+)")
 emitted = 0
 
 
+def esc_msg(v: str) -> str:
+    return v.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def esc_prop(v: str) -> str:
+    return esc_msg(v).replace(":", "%3A").replace(",", "%2C")
+
+
 def emit(file_, line_, col_, title: str, msg: str) -> None:
     global emitted
     if emitted >= MAX:
         return
     props = []
     if file_:
-        props.append(f"file={file_}")
+        props.append(f"file={esc_prop(file_)}")
     if line_:
         props.append(f"line={line_}")
     if col_:
         props.append(f"col={col_}")
     prop_str = ",".join(props)
-    text = f"{title}: {msg}".replace("\n", " ").replace("\r", "")[:1500]
+    text = esc_msg(f"{title}: {msg}")[:1500]
     if prop_str:
         print(f"::error {prop_str}::{text}")
     else:

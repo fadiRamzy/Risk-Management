@@ -38,7 +38,8 @@ jobs:
           set -uo pipefail
           cargo clippy --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
           ec=${PIPESTATUS[0]}
-          python3 scripts/ci-annotate.py /tmp/clippy.log || true
+          echo "::error::ci-diagnostic: clippy log lines=$(wc -l < /tmp/clippy.log)"
+          python3 -u scripts/ci-annotate.py /tmp/clippy.log || true
           exit $ec
 
   unit:
@@ -53,7 +54,8 @@ jobs:
           set -uo pipefail
           cargo test --lib --bins 2>&1 | tee /tmp/unit.log
           ec=${PIPESTATUS[0]}
-          python3 scripts/ci-annotate.py /tmp/unit.log || true
+          echo "::error::ci-diagnostic: unit log lines=$(wc -l < /tmp/unit.log)"
+          python3 -u scripts/ci-annotate.py /tmp/unit.log || true
           exit $ec
       - name: Upload Cargo.lock
         uses: actions/upload-artifact@v4
@@ -92,7 +94,8 @@ jobs:
           set -uo pipefail
           cargo test --test integration -- --nocapture 2>&1 | tee /tmp/integration.log
           ec=${PIPESTATUS[0]}
-          python3 scripts/ci-annotate.py /tmp/integration.log || true
+          echo "::error::ci-diagnostic: integration log lines=$(wc -l < /tmp/integration.log)"
+          python3 -u scripts/ci-annotate.py /tmp/integration.log || true
           exit $ec
 
   frontend:
@@ -143,11 +146,12 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin "$GITHUB_REF_NAME"
-          git rebase "origin/$GITHUB_REF_NAME" || true
           git add Cargo.lock
-          git commit -m "chore: add Cargo.lock"
-          git push
+          git commit -m "chore: add Cargo.lock" || exit 0
+          for i in 1 2 3; do
+            git fetch origin "$GITHUB_REF_NAME" && git rebase "origin/$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
+            echo "push attempt $i failed; retrying"
+          done
 
   format-fix:
     name: Auto-format (commit back)
@@ -170,8 +174,9 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin "$GITHUB_REF_NAME"
-          git rebase "origin/$GITHUB_REF_NAME" || true
           git add -A
-          git commit -m "style: cargo fmt (auto-format job)"
-          git push
+          git commit -m "style: cargo fmt (auto-format job)" || exit 0
+          for i in 1 2 3; do
+            git fetch origin "$GITHUB_REF_NAME" && git rebase "origin/$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
+            echo "push attempt $i failed; retrying"
+          done
