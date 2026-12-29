@@ -1427,7 +1427,7 @@ async fn user_directory_scoping() {
     .await;
     let found = r.json()["users"].as_array().expect("users").clone();
     assert!(
-        found.len() >= 1 && found.iter().all(|u| u["email"] != officer_in_email),
+        !found.is_empty() && found.iter().all(|u| u["email"] != officer_in_email),
         "dept search is case-insensitive: {found:?}"
     );
 

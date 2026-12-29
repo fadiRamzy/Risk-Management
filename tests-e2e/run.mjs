@@ -92,9 +92,15 @@ async function seedAll() {
     await rotateIfNeeded(email, PW_INITIAL, PW);
     return u.json;
   };
-  seed.officerA = await mkUser('officer-a@rm.local', 'risk_officer', 'scoped');
-  seed.officerB = await mkUser('officer-b@rm.local', 'risk_officer', 'scoped');
-  seed.senior = await mkUser('senior@rm.local', 'senior_risk_officer', 'scoped');
+  seed.officerA = await mkUser('officer-a@rm.local', 'risk_officer', 'scoped', [
+    { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchA.id },
+  ]);
+  seed.officerB = await mkUser('officer-b@rm.local', 'risk_officer', 'scoped', [
+    { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchB.id },
+  ]);
+  seed.senior = await mkUser('senior@rm.local', 'senior_risk_officer', 'scoped', [
+    { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchB.id },
+  ]);
   seed.leader = await mkUser('leader@rm.local', 'risk_team_leader', 'national');
   seed.scopedMgr = await mkUser('areamgr@rm.local', 'risk_area_manager', 'scoped', [
     { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchA.id },
