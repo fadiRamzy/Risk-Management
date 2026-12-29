@@ -303,5 +303,11 @@ jobs:
       - name: Restore rehearsal into scratch database
         run: |
           set -uo pipefail
-          ./scripts/restore-check.sh | tee /tmp/restore-check.log
+          ./scripts/restore-check.sh 2>&1 | tee /tmp/restore-check.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::restore-check.sh exited $rc (last log lines follow)"
+            tail -n 20 /tmp/restore-check.log | while IFS= read -r line; do echo "::error::RCLOG: $line"; done
+            exit "$rc"
+          fi
           grep -q "RESTORE-CHECK-PASS" /tmp/restore-check.log
