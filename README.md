@@ -34,12 +34,26 @@ Account scopes for managers: `--scope-mode national`, or repeat
 ## Tests
 
 ```bash
-cargo test
+cargo test --lib --bins            # unit tests (no database needed)
+
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/risk_test \
+  cargo test --test integration    # full HTTP + PostgreSQL suite (disposable DB;
+                                   # migrations are applied automatically)
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push/PR: rustfmt check,
+clippy with warnings denied, unit tests, the PostgreSQL integration suite against a
+service database, frontend JavaScript syntax checks
+(`python3 scripts/check-frontend-syntax.py`), and reporting provenance verification
+(`python3 scripts/verify-provenance.py` against a read-only clone of the pinned `cash`
+commit). `Cargo.lock` is committed.
 
 ## Production notes
 
 - Put the app behind HTTPS; set `COOKIE_SECURE=true` and a long random `JWT_SECRET`.
+- `X-Forwarded-For` is trusted only when `TRUST_PROXY_HEADERS=true` (default off) — enable
+  it solely behind a proxy that strips/sets the header, or login rate-limiting keys on
+  `unknown`.
 - Back up PostgreSQL (e.g. `pg_dump` + WAL/PITR) and restrict DB network access.
 - Rate-limit `/api/auth/login` at the reverse proxy (in-process limiter included as a first line).
 - Never commit `.env`, real customer data, passwords, or tokens to Git.
