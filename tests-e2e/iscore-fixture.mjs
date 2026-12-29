@@ -7,11 +7,17 @@
  *
  * Generator: minimal pure-JS PDF writer (no dependencies). Characters are
  * encoded as single-byte codes mapped to Unicode through a ToUnicode CMap
- * — exactly what pdf.js uses for text extraction. Glyphs render as
- * meaningless placeholders in a viewer; that is intentional. The fixture
- * exercises the real pdf.js text-extraction + IscoreParser pipeline in
- * Chromium, in the same item order and page structure as a two-page
- * detailed-format ("تقرير ائتماني أفراد") iScore report.
+ * — exactly what pdf.js uses for text extraction.
+ *
+ * Arabic layout mirrors real iScore producer PDFs: glyphs are emitted in
+ * VISUAL order (word-level bidi mirroring — Arabic words reversed, word
+ * order reversed, Latin/digit runs intact). pdf.js applies the bidi
+ * algorithm during extraction and restores logical order, which is the
+ * same round-trip production Arabic reports take through the wizard.
+ * Glyph shapes in a viewer are placeholders; that is intentional. The
+ * fixture exercises the real pdf.js text-extraction + IscoreParser
+ * pipeline in Chromium, in the same item order and page structure as a
+ * two-page detailed-format ("تقرير ائتماني أفراد") iScore report.
  */
 
 // ---------------------------------------------------------------------------
@@ -75,11 +81,25 @@ function encodeLine(line, map) {
   return hex.toUpperCase();
 }
 
+/**
+ * Word-level bidi visual ordering for our controlled lines: reverse word
+ * order; reverse characters inside Arabic words; keep Latin/digit words
+ * intact. pdf.js reorders back to logical order on extraction.
+ */
+function visualOrder(line) {
+  if (!/[\u0600-\u06FF]/.test(line)) return line; // pure-Latin/digit lines stay LTR
+  return line
+    .split(" ")
+    .reverse()
+    .map((w) => (/[\u0600-\u06FF]/.test(w) ? [...w].reverse().join("") : w))
+    .join(" ");
+}
+
 function textContentStream(lines, map) {
   const parts = [];
   let y = 740;
   for (const line of lines) {
-    parts.push(`BT /F1 11 Tf 1 0 0 1 36 ${y} Tm <${encodeLine(line, map)}> Tj ET`);
+    parts.push(`BT /F1 11 Tf 1 0 0 1 36 ${y} Tm <${encodeLine(visualOrder(line), map)}> Tj ET`);
     y -= 24;
   }
   return Buffer.from(parts.join("\n") + "\n", "ascii");
