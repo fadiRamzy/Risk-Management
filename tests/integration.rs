@@ -1130,8 +1130,7 @@ async fn user_directory_scoping() {
         return;
     };
     let geo = make_geo(&srv.pool).await;
-    let (_dept_id, dept_email) =
-        make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (_dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
     let (_nat_sup_id, nat_sup_email) = make_user(&srv.pool, "risk_supervisor", "national").await;
     let (viewer_id, viewer_email) = make_user(&srv.pool, "risk_area_manager", "scoped").await;
     add_scope(
@@ -1207,14 +1206,7 @@ async fn user_directory_scoping() {
 
     // Scoped manager: self + overlapping users only. National-scope users and
     // scope-less scoped users never overlap, so they stay hidden.
-    let r = http(
-        srv.addr,
-        "GET",
-        "/api/users?limit=500",
-        Some(&viewer),
-        None,
-    )
-    .await;
+    let r = http(srv.addr, "GET", "/api/users?limit=500", Some(&viewer), None).await;
     expect_status(&r, 200, "scoped manager lists directory");
     let emails = emails_of(&r);
     for want in [&viewer_email, &officer_in_email, &officer_gov_email] {
@@ -1248,10 +1240,22 @@ async fn user_directory_scoping() {
     )
     .await;
     let picker = emails_of(&r);
-    assert!(picker.contains(&officer_in_email), "picker shows in-scope officer");
-    assert!(picker.contains(&officer_gov_email), "picker shows wildcard officer");
-    assert!(!picker.contains(&officer_out_email), "picker hides out-of-scope");
-    assert!(!picker.contains(&officer_nat_email), "picker hides national officer");
+    assert!(
+        picker.contains(&officer_in_email),
+        "picker shows in-scope officer"
+    );
+    assert!(
+        picker.contains(&officer_gov_email),
+        "picker shows wildcard officer"
+    );
+    assert!(
+        !picker.contains(&officer_out_email),
+        "picker hides out-of-scope"
+    );
+    assert!(
+        !picker.contains(&officer_nat_email),
+        "picker hides national officer"
+    );
 
     // Department Manager and national managers still see everyone; phone
     // redaction for non-privileged viewers is unchanged.
@@ -1273,17 +1277,33 @@ async fn user_directory_scoping() {
         .find(|u| u["email"] == officer_in_email)
         .expect("officer listed for dept");
     assert_eq!(entry["phone"], "01098765432", "dept manager sees phone");
-    let r = http(srv.addr, "GET", "/api/users?limit=500", Some(&nat_sup), None).await;
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?limit=500",
+        Some(&nat_sup),
+        None,
+    )
+    .await;
     let emails = emails_of(&r);
-    assert!(emails.contains(&officer_out_email), "national mgr list contains all");
-    assert!(emails.contains(&dept_email), "national mgr sees national dept user");
+    assert!(
+        emails.contains(&officer_out_email),
+        "national mgr list contains all"
+    );
+    assert!(
+        emails.contains(&dept_email),
+        "national mgr sees national dept user"
+    );
     let entry = r.json()["users"]
         .as_array()
         .expect("users")
         .iter()
         .find(|u| u["email"] == officer_in_email)
         .expect("officer listed for national mgr");
-    assert_eq!(entry["phone"], "", "national (non-dept) mgr does not see phone");
+    assert_eq!(
+        entry["phone"], "",
+        "national (non-dept) mgr does not see phone"
+    );
 
     // Officers remain blocked from the directory and other profiles.
     let r = http(srv.addr, "GET", "/api/users", Some(&officer_in), None).await;
@@ -1319,8 +1339,15 @@ async fn user_directory_scoping() {
     )
     .await;
     expect_status(&r, 200, "scoped mgr views in-scope officer");
-    assert_eq!(r.json()["phone"], "", "detail phone redacted for scoped mgr");
-    assert!(r.json().get("scopes").is_none(), "scopes array stays privileged");
+    assert_eq!(
+        r.json()["phone"],
+        "",
+        "detail phone redacted for scoped mgr"
+    );
+    assert!(
+        r.json().get("scopes").is_none(),
+        "scopes array stays privileged"
+    );
     let r = http(
         srv.addr,
         "GET",
@@ -1413,7 +1440,10 @@ async fn user_directory_scoping() {
     expect_status(&r, 200, "page 1 of 1");
     let page1 = r.json()["users"].as_array().expect("users").clone();
     assert_eq!(page1.len(), 1);
-    assert!(r.json()["total"].as_i64().is_some_and(|t| t >= 3), "total counts visible set");
+    assert!(
+        r.json()["total"].as_i64().is_some_and(|t| t >= 3),
+        "total counts visible set"
+    );
     let r = http(
         srv.addr,
         "GET",

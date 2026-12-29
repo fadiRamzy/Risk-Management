@@ -191,9 +191,9 @@ pub async fn list_users(
         ));
     }
     let role = match &q.role {
-        Some(raw) if !raw.trim().is_empty() => {
-            Some(Role::parse(raw.trim()).ok_or_else(|| ApiError::bad_request("invalid role filter"))?)
-        }
+        Some(raw) if !raw.trim().is_empty() => Some(
+            Role::parse(raw.trim()).ok_or_else(|| ApiError::bad_request("invalid role filter"))?,
+        ),
         _ => None,
     };
     let search = q.search.as_ref().and_then(|raw| {
@@ -237,7 +237,9 @@ pub async fn list_users(
         .map_err(ApiError::from)?;
     let privileged = user.role.can_administer_users();
     let items: Vec<Value> = rows.iter().map(|r| basic_user(r, privileged)).collect();
-    Ok(Json(json!({ "users": items, "total": total, "limit": limit, "offset": offset })))
+    Ok(Json(
+        json!({ "users": items, "total": total, "limit": limit, "offset": offset }),
+    ))
 }
 
 #[derive(Deserialize)]
