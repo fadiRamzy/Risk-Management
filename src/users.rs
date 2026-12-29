@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    auth::{assert_password_policy, hash_password, validate_email, AuthUser},
-    authz::{GeoScope, Role},
+    auth::{assert_password_policy, hash_password, load_user_scopes, validate_email, AuthUser},
+    authz::{scope_lists_overlap, GeoScope, Role},
     error::{ApiError, ApiResult},
     geo::{opt_text, req_text, require_department_manager},
     state::{client_ip, AppState},
