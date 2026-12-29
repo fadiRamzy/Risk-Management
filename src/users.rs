@@ -121,7 +121,8 @@ fn basic_user(row: &sqlx::postgres::PgRow, privileged: bool) -> Value {
     })
 }
 
-const BASIC_COLS: &str = "id, email, full_name, role, scope_mode, is_active, phone, employee_code, must_change_password";
+const BASIC_COLS: &str =
+    "id, email, full_name, role, scope_mode, is_active, phone, employee_code, must_change_password";
 
 #[derive(Deserialize)]
 pub struct UserListQuery {

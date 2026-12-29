@@ -964,7 +964,9 @@ async fn must_change_password_flow() {
             "POST",
             "/api/auth/change-password",
             Some(&cookie),
-            Some(&json!({"current_password": "nope-nope-nope", "new_password": "chosen-password-2"})),
+            Some(
+                &json!({"current_password": "nope-nope-nope", "new_password": "chosen-password-2"}),
+            ),
         )
         .await,
         401,

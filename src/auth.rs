@@ -241,8 +241,9 @@ impl FromRequestParts<AppState> for AuthUser {
         let role_str: String = row.try_get("role").map_err(ApiError::from)?;
         let role = Role::parse(&role_str).ok_or_else(|| ApiError::internal("corrupt user role"))?;
 
-        let must_change_password: bool =
-            row.try_get("must_change_password").map_err(ApiError::from)?;
+        let must_change_password: bool = row
+            .try_get("must_change_password")
+            .map_err(ApiError::from)?;
         if must_change_password && !must_change_allows_path(parts.uri.path()) {
             return Err(ApiError::password_change_required(
                 "password change required before using the platform",
