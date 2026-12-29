@@ -32,7 +32,7 @@ set +a
 # Materialize .env.staging (already gitignored) from the template using the
 # generated values. Hex strings contain no sed-special characters.
 cp .env.staging.example .env.staging
-sed -i.bak \
+sed -i \
     -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${POSTGRES_PASSWORD}|" \
     -e "s|^POSTGRES_APP_PASSWORD=.*|POSTGRES_APP_PASSWORD=${POSTGRES_APP_PASSWORD}|" \
     -e "s|^JWT_SECRET=.*|JWT_SECRET=${JWT_SECRET}|" \
