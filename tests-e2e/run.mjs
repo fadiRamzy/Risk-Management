@@ -291,15 +291,24 @@ async function main() {
         typeof window.buildPlainText === 'function' && typeof window.copyReport === 'function';
     });
     assert(parserOk, 'original IscoreParser + buildPlainText + copyReport present');
-    // central draft sync: edit a field, wait for debounced PUT, read back via API
+    // central draft sync: edit a field, poll the central draft until the debounced PUT lands.
+    // Wizard draft shape: { v, currentStep, fields: { clientName, ... }, ... } (original).
     await reportPage.fill('#clientName', 'عميل الاختبار أ المعدل');
-    await reportPage.waitForTimeout(2000);
-    const draft = await reportPage.evaluate(async (code) => {
-      const r = await fetch('/api/tickets/' + encodeURIComponent(code) + '/report-draft');
-      return r.json();
-    }, codeA);
-    assert(draft && draft.draft_data && draft.draft_data.clientName === 'عميل الاختبار أ المعدل',
-      'central draft synced: ' + JSON.stringify(draft && draft.draft_data && draft.draft_data.clientName));
+    try {
+      await reportPage.waitForFunction(async (code) => {
+        try {
+          const r = await fetch('/api/tickets/' + encodeURIComponent(code) + '/report-draft');
+          const j = await r.json();
+          return !!(j.draft_data && j.draft_data.fields && j.draft_data.fields.clientName === 'عميل الاختبار أ المعدل');
+        } catch (e) { return false; }
+      }, codeA, { timeout: 15000 });
+    } catch (e) {
+      const draft = await reportPage.evaluate(async (code) => {
+        const r = await fetch('/api/tickets/' + encodeURIComponent(code) + '/report-draft');
+        return r.json();
+      }, codeA);
+      throw new Error('central draft not synced :: ' + JSON.stringify(draft && draft.draft_data).slice(0, 300));
+    }
     await shot(reportPage, '08-reporting-wizard');
     await reportPage.close();
     await ctx.close();
