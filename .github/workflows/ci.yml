@@ -427,3 +427,74 @@ jobs:
       - name: Teardown
         if: always()
         run: docker compose -f docker-compose.staging.yml --env-file .env.staging down -v
+
+  top-level-compose:
+    name: Top-level compose smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail-closed secrets + full top-level stack smoke
+        run: |
+          set -euo pipefail
+          test ! -f .env || { echo "::error::.env exists in checkout (gitignored secrets must never be committed)"; exit 1; }
+          fail_closed() {
+            desc="$1"
+            if docker compose config -q 2>/tmp/compose-err.txt; then
+              echo "::error::top-level compose accepted missing secrets: $desc"; exit 1
+            fi
+            grep -q "required variable" /tmp/compose-err.txt || {
+              echo "::error::expected required-variable error ($desc)"; cat /tmp/compose-err.txt; exit 1; }
+            echo "fail-closed OK: $desc"
+          }
+          unset POSTGRES_PASSWORD POSTGRES_APP_PASSWORD JWT_SECRET
+          fail_closed "all secrets missing"
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export POSTGRES_APP_PASSWORD="$(openssl rand -hex 24)"
+          unset JWT_SECRET
+          fail_closed "JWT_SECRET missing"
+          export JWT_SECRET="$(openssl rand -hex 64)"
+          BOOTSTRAP_PW="$(openssl rand -hex 16)"; export BOOTSTRAP_PW
+          export APP_PORT=18080
+          printf '::add-mask::%s\n' "$POSTGRES_PASSWORD" "$POSTGRES_APP_PASSWORD" "$JWT_SECRET" "$BOOTSTRAP_PW"
+          trap 'docker compose down -v --timeout 10 >/dev/null 2>&1 || true' EXIT
+          docker compose config -q
+          docker compose up -d --build || {
+            docker compose ps 2>&1 | while IFS= read -r l; do echo "::error::PS: $l"; done || true
+            docker compose logs --tail=60 app migrate harden 2>&1 | while IFS= read -r l; do echo "::error::LOG: $l"; done || true
+            exit 1; }
+          healthy=""
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:18080/api/health 2>/dev/null | grep -q '"status":"ok"'; then healthy=1; break; fi
+            sleep 3
+          done
+          if [ -z "$healthy" ]; then
+            echo "::error::top-level app did not become healthy"
+            docker compose ps 2>&1 | while IFS= read -r l; do echo "::error::PS: $l"; done || true
+            docker compose logs --tail=60 app migrate harden 2>&1 | while IFS= read -r l; do echo "::error::LOG: $l"; done || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:18080/login.html -o /dev/null
+          echo "app healthy on loopback :$APP_PORT"
+          upd=$(docker compose exec -T -e PGPASSWORD="$POSTGRES_APP_PASSWORD" db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','UPDATE')")
+          del=$(docker compose exec -T -e PGPASSWORD="$POSTGRES_APP_PASSWORD" db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','DELETE')")
+          echo "risk_app audit_logs UPDATE privilege: $upd"
+          echo "risk_app audit_logs DELETE privilege: $del"
+          [ "$upd" = "f" ] && [ "$del" = "f" ]
+          if docker compose exec -T -e PGPASSWORD="$POSTGRES_APP_PASSWORD" db psql -h 127.0.0.1 -U risk_app -d risk_management -v ON_ERROR_STOP=1 -c "CREATE TABLE pwn_probe (x int)" >/dev/null 2>&1; then
+            echo "::error::risk_app could create tables (DDL unexpectedly allowed)"; exit 1
+          fi
+          echo "least-privilege OK (no history UPDATE/DELETE, no DDL)"
+          docker compose exec -T -e RISK_BOOTSTRAP_PASSWORD="$BOOTSTRAP_PW" app \
+            /app/risk-management create-user \
+            --email top-admin@rm.local --name "Top-Level Smoke Admin" \
+            --role risk_department_manager --scope-mode national
+          JAR="$(mktemp)"
+          code=$(curl -s -o /tmp/login.json -w '%{http_code}' -c "$JAR" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"top-admin@rm.local\",\"password\":\"$BOOTSTRAP_PW\"}" \
+            http://127.0.0.1:18080/api/auth/login)
+          [ "$code" = "200" ]
+          cookie=$(awk '$6 == "risk_session" { print $6 "=" $7 }' "$JAR")
+          me=$(curl -s -H "Cookie: $cookie" http://127.0.0.1:18080/api/auth/me)
+          echo "$me" | grep -q '"must_change_password":true'
+          echo "top-level compose smoke OK (fail-closed secrets, split roles, forced-change bootstrap)"
