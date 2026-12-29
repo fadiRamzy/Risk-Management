@@ -10,14 +10,18 @@ COPY migrations ./migrations
 RUN cargo build --release --locked
 
 # Runtime stage: minimal Debian + CA certificates, unprivileged user.
+# postgresql-client-15 is for the Railway pre-deploy step (psql hardening /
+# demo seeding — see scripts/railway-predeploy.sh); inert under Compose.
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates postgresql-client-15 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system app \
     && useradd --system --gid app --no-create-home app
 WORKDIR /app
 COPY --from=builder /app/target/release/risk-management /app/risk-management
 COPY frontend /app/frontend
+COPY --chmod=0755 scripts/railway-predeploy.sh scripts/railway-start.sh scripts/railway-create-demo-users.sh /app/scripts/
+COPY staging/db-hardening.sql staging/railway-demo-seed.sql /app/staging/
 USER app
 ENV FRONTEND_DIR=/app/frontend \
     BIND_ADDR=0.0.0.0:8080
