@@ -79,8 +79,15 @@ async fn run_migrations_cli() {
 }
 
 async fn connect_pool(database_url: &str) -> sqlx::PgPool {
+    connect_pool_with(database_url, 10).await
+}
+
+async fn connect_pool_with(database_url: &str, max_connections: u64) -> sqlx::PgPool {
+    // Configurable ceiling (DB_MAX_CONNECTIONS, default 10) — keep the total
+    // across instances below the database's own max_connections.
+    let max_connections = max_connections.clamp(1, 100) as u32;
     sqlx::postgres::PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(max_connections)
         .connect(database_url)
         .await
         .expect("failed to connect to PostgreSQL (check DATABASE_URL)")
@@ -138,7 +145,7 @@ async fn serve() {
     if !config.cookie_secure {
         tracing::warn!("COOKIE_SECURE=false: session cookies will be sent over plain HTTP. Set COOKIE_SECURE=true behind HTTPS in production.");
     }
-    let pool = connect_pool(&config.database_url).await;
+    let pool = connect_pool_with(&config.database_url, config.db_max_connections).await;
     apply_migrations_or_verify(&pool).await;
 
     let bind_addr = config.bind_addr.clone();

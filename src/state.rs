@@ -282,8 +282,12 @@ pub fn client_ip(headers: &axum::http::HeaderMap, trust_proxy_headers: bool) -> 
     }
     if let Some(v) = headers.get("x-forwarded-for") {
         if let Ok(s) = v.to_str() {
-            if let Some(first) = s.split(',').next() {
-                let ip = first.trim();
+            // Take the LAST entry: proxies that append (rather than overwrite)
+            // put the address they actually observed last, while the first
+            // entry is whatever the client claimed. With an overwriting
+            // proxy there is exactly one entry, so this is equivalent.
+            if let Some(last) = s.rsplit(',').next() {
+                let ip = last.trim();
                 if !ip.is_empty() {
                     return ip.chars().take(64).collect();
                 }
@@ -328,6 +332,37 @@ mod tests {
         assert!(!ip_has_bucket(""));
         assert!(ip_has_bucket("203.0.113.7"));
         assert!(ip_has_bucket("2001:db8::1"));
+    }
+
+    #[test]
+    fn client_ip_trust_rules() {
+        use axum::http::{HeaderMap, HeaderValue};
+        let headers = |pairs: &[(&str, &str)]| {
+            let mut map = HeaderMap::new();
+            for (k, v) in pairs {
+                map.insert(
+                    axum::http::HeaderName::from_bytes(k.as_bytes()).expect("header name"),
+                    HeaderValue::from_str(v).expect("header value"),
+                );
+            }
+            map
+        };
+        // Untrusted: proxy headers ignored entirely.
+        let h = headers(&[("x-forwarded-for", "203.0.113.7")]);
+        assert_eq!(client_ip(&h, false), "unknown");
+        // Trusted + single entry.
+        assert_eq!(client_ip(&h, true), "203.0.113.7");
+        // Trusted + chain: last entry wins (first is client-spoofable).
+        let h = headers(&[("x-forwarded-for", "198.51.100.9, 203.0.113.7, 192.0.2.1")]);
+        assert_eq!(client_ip(&h, true), "192.0.2.1");
+        // Trusted + X-Real-IP fallback and whitespace trimming.
+        let h = headers(&[("x-real-ip", "  203.0.113.9 ")]);
+        assert_eq!(client_ip(&h, true), "203.0.113.9");
+        // Trusted but empty XFF entries fall back to X-Real-IP, then unknown.
+        let h = headers(&[("x-forwarded-for", " , "), ("x-real-ip", "203.0.113.10")]);
+        assert_eq!(client_ip(&h, true), "203.0.113.10");
+        let h = headers(&[]);
+        assert_eq!(client_ip(&h, true), "unknown");
     }
 
     #[test]

@@ -32,6 +32,10 @@ pub struct AppConfig {
     /// Failed current-password attempts per user inside one window before
     /// further changes are throttled with 429. Clamped to 1..=1000.
     pub password_change_max_failures: u64,
+    /// PostgreSQL pool ceiling for the long-running server. Keep total
+    /// app-pool connections across instances below the database's
+    /// `max_connections`. Clamped to 1..=100 by `from_env`.
+    pub db_max_connections: u64,
 }
 
 /// Placeholder substrings that must never be used as a JWT secret. Matched
@@ -84,6 +88,37 @@ pub fn clamp_token_ttl(hours: i64) -> i64 {
 /// Clamp an unsigned configured value into its supported range.
 pub fn clamp_bounded(value: u64, min: u64, max: u64) -> u64 {
     value.clamp(min, max)
+}
+
+/// Validate the optional single CORS origin. Credentialed CORS must never
+/// use a wildcard, and an origin is exactly one `scheme://host[:port]` —
+/// anything else (commas, whitespace, paths, bare `*`) is a boot error so a
+/// misconfiguration cannot silently weaken the policy.
+pub fn validate_cors_origin(raw: &str) -> Result<Option<String>, String> {
+    let origin = raw.trim();
+    if origin.is_empty() {
+        return Ok(None);
+    }
+    let bad = |why: &str| Err(format!("invalid CORS_ORIGIN {raw:?}: {why}"));
+    if origin == "*" {
+        return Err(
+            "CORS_ORIGIN must be a single exact origin, not '*' (credentialed CORS forbids wildcards)"
+                .to_string(),
+        );
+    }
+    if origin.contains(',') || origin.chars().any(char::is_whitespace) {
+        return bad("expected exactly one origin");
+    }
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .ok_or_else(|| {
+            format!("invalid CORS_ORIGIN {raw:?}: must start with http:// or https://")
+        })?;
+    if rest.is_empty() || rest.contains('/') {
+        return bad("expected scheme://host[:port] with no path");
+    }
+    Ok(Some(origin.to_string()))
 }
 
 /// Read an unsigned env var, falling back to `default` (with a warning) when
@@ -146,9 +181,8 @@ impl AppConfig {
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
             token_ttl_hours,
-            cors_origin: std::env::var("CORS_ORIGIN")
-                .ok()
-                .filter(|v| !v.trim().is_empty()),
+            cors_origin: validate_cors_origin(&std::env::var("CORS_ORIGIN").unwrap_or_default())
+                .expect("invalid CORS_ORIGIN"),
             trust_proxy_headers: std::env::var("TRUST_PROXY_HEADERS")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
@@ -163,6 +197,7 @@ impl AppConfig {
             login_delay_after_failures: bounded_env("LOGIN_DELAY_AFTER_FAILURES", 5, 0, 1_000),
             login_delay_max_ms: bounded_env("LOGIN_DELAY_MAX_MS", 3_000, 0, 60_000),
             password_change_max_failures: bounded_env("PASSWORD_CHANGE_MAX_FAILURES", 5, 1, 1_000),
+            db_max_connections: bounded_env("DB_MAX_CONNECTIONS", 10, 1, 100),
         }
     }
 }
@@ -196,6 +231,27 @@ mod tests {
         // CI test secrets must keep passing validation.
         assert!(validate_jwt_secret("ci-integration-secret-not-a-real-secret").is_ok());
         assert!(validate_jwt_secret("e2e-secret-not-a-real-secret-0123456789abcdef").is_ok());
+    }
+
+    #[test]
+    fn cors_origin_validation() {
+        assert_eq!(validate_cors_origin("").unwrap(), None);
+        assert_eq!(validate_cors_origin("   ").unwrap(), None);
+        assert_eq!(
+            validate_cors_origin("https://app.example.com").unwrap(),
+            Some("https://app.example.com".to_string())
+        );
+        assert_eq!(
+            validate_cors_origin("http://localhost:8080").unwrap(),
+            Some("http://localhost:8080".to_string())
+        );
+        // Wildcard and multi-origin values are boot errors, never silently used.
+        assert!(validate_cors_origin("*").is_err());
+        assert!(validate_cors_origin("https://a.com,https://b.com").is_err());
+        assert!(validate_cors_origin("https://a.com https://b.com").is_err());
+        assert!(validate_cors_origin("example.com").is_err());
+        assert!(validate_cors_origin("https://a.com/path").is_err());
+        assert!(validate_cors_origin("ftp://a.com").is_err());
     }
 
     #[test]

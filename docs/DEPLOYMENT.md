@@ -2,7 +2,9 @@
 
 Production deployment guide for the Risk-Management platform (single Rust
 binary + PostgreSQL 16). Read `docs/READINESS_AUDIT.md` for the pre-staging
-audit findings this runbook implements.
+audit findings this runbook implements, and `docs/PRODUCTION_READINESS.md`
+for the Phase 3 production-readiness audit, bootstrap/backup procedures,
+pre-deployment security checklist, and zero-cost feasibility evaluation.
 
 ## 1. Topology and hosting requirements
 
@@ -21,10 +23,15 @@ audit findings this runbook implements.
   (security group / firewall / private network). Never expose PostgreSQL to
   the internet. The bundled `docker-compose.yml` binds it to `127.0.0.1` for
   exactly this reason.
-- **Single instance**: session revocation and the login rate limiter are
-  designed for one process (rate limiter is in-memory). Run one instance
-  behind the proxy; do not load-balance multiple app processes against one
-  database without moving the limiter to the proxy/shared store.
+- **Single instance (operational recommendation)**: the login rate limiter
+  is PostgreSQL-backed (shared `login_attempts` counters) and session
+  revocation uses the database `token_version`, so both are consistent
+  across processes. Running more than one app instance behind the proxy is
+  therefore safe for auth/throttling, but multi-instance operation has not
+  been exercised as part of CI — if you scale out, keep total pool
+  connections across instances below the database `max_connections`
+  (`DB_MAX_CONNECTIONS`, §2) and smoke-test login, throttling, and the
+  ticket flow after the change.
 
 ## 2. Configuration
 
@@ -39,8 +46,9 @@ Copy `.env.example` as a starting point; **never commit a real `.env`**.
 | `FRONTEND_DIR` | no | `./frontend` | In Docker: `/app/frontend` (set by the image). |
 | `COOKIE_SECURE` | no | `false` | **`true` in production** (HTTPS only). Server warns loudly at boot when false. |
 | `TOKEN_TTL_HOURS` | no | `12` | Clamped to **1..=72** by the server. |
-| `CORS_ORIGIN` | no | unset | Leave unset when the proxy serves frontend+API from one origin (recommended). Single exact origin only. |
-| `TRUST_PROXY_HEADERS` | no | `false` | `true` **only** behind your own proxy that strips client-supplied `X-Forwarded-For`. Enables real IPs for the login limiter and audit trail. |
+| `CORS_ORIGIN` | no | unset | Leave unset when the proxy serves frontend+API from one origin (recommended). Single exact origin only (`scheme://host[:port]`); `*`, multiple origins, or a path are **boot errors**. |
+| `TRUST_PROXY_HEADERS` | no | `false` | `true` **only** behind your own proxy that strips/overwrites client-supplied `X-Forwarded-For` (the server reads the last entry, which the proxy observed). Enables real IPs for the login limiter and audit trail. |
+| `DB_MAX_CONNECTIONS` | no | `10` | PostgreSQL pool ceiling for the long-running server; clamped **1..=100**. Keep (instances × this value) below the database's `max_connections`. |
 | `LOGIN_WINDOW_SECS` | no | `900` | Fixed window (seconds) for login/password-change failure counters; clamped **60..=86400**. Counters live in PostgreSQL (`login_attempts`), so throttling survives restarts and scales across instances. |
 | `LOGIN_ACCOUNT_IP_MAX_FAILURES` | no | `10` | Failed logins per (IP, account) per window before `429` + `Retry-After`. Per-pair only — never locks the account for other IPs. Clamped **1..=1000**. |
 | `LOGIN_IP_MAX_FAILURES` | no | `50` | Failed logins per IP (all accounts) per window before `429` + `Retry-After`. Clamped **1..=100000**. |
@@ -92,19 +100,22 @@ CREATE ROLE risk_app LOGIN PASSWORD '…strong…';
 GRANT CONNECT ON DATABASE risk_management TO risk_app;
 GRANT USAGE ON SCHEMA public TO risk_app;
 
--- Operational tables: read/write without delete.
+-- Operational tables: read/write without delete. (login_attempts is the
+-- shared throttling counter table; the app inserts/updates it but never
+-- deletes from it.)
 GRANT SELECT, INSERT, UPDATE ON
-  governorates, regions, branches, users, user_scopes, tickets, reports
+  governorates, regions, branches, users, user_scopes, tickets, reports,
+  login_attempts
   TO risk_app;
 
 -- Append-only history: insert + read, never update/delete.
 GRANT SELECT, INSERT ON ticket_activities, ticket_schedules, audit_logs
   TO risk_app;
 
--- sqlx bookkeeping + ticket code sequence. (After each migrator-run deploy,
--- revoke INSERT/UPDATE on _sqlx_migrations again — see staging/db-hardening.sql:
--- the runtime role only needs to READ applied-migration state at boot.)
-GRANT SELECT, INSERT, UPDATE ON _sqlx_migrations TO risk_app;
+-- sqlx bookkeeping + ticket code sequence. The runtime role only READS
+-- _sqlx_migrations at boot (RM_SKIP_BOOT_MIGRATIONS verification); the
+-- migrator step performs all writes — see staging/db-hardening.sql.
+GRANT SELECT ON _sqlx_migrations TO risk_app;
 GRANT USAGE, SELECT ON SEQUENCE ticket_code_seq TO risk_app;
 
 -- Explicit belt-and-braces (these are grants the app role must NOT have):
@@ -203,10 +214,15 @@ and keep the logical dumps as the portable baseline.
 
 ## 8. Known limitations (accepted, tracked in docs/READINESS_AUDIT.md)
 
-- Password change has a backend endpoint but no self-service UI yet;
-  department managers reset passwords from the Users page (which also
-  revokes the target user's sessions via `token_version`).
-- Login rate limiting is per-process (single-instance deployment, §1).
+- Password change is available to users themselves (forced change at first
+  login and voluntary change via the change-password page, both enforced
+  server-side). Department managers can also reset a user's password from
+  the Users page (which revokes the target user's sessions via
+  `token_version` and clears their throttle counters).
+- Login rate limiting is PostgreSQL-backed and shared across processes
+  (`login_attempts`); per-IP hard limits only apply when a trustworthy
+  client IP is available (trusted proxy configured), otherwise only
+  per-account progressive delays apply — see §2 `TRUST_PROXY_HEADERS`.
 - Ticket codes are sequential (`RM-YYYY-######`); they are enumerable in
   principle but every ticket read requires authentication and in-scope
   authorization (out-of-scope tickets return a uniform 404).

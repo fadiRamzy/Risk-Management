@@ -355,15 +355,25 @@ fn ticket_json(ticket: &Ticket) -> ApiResult<Value> {
 }
 
 // ---------------------------------------------------------------- health
-pub async fn health(State(state): State<AppState>) -> Json<Value> {
+pub async fn health(State(state): State<AppState>) -> (axum::http::StatusCode, Json<Value>) {
     let db_ok = sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)
         .await
         .is_ok();
-    Json(json!({
-        "status": if db_ok { "ok" } else { "degraded" },
-        "database": db_ok,
-    }))
+    // 503 (not 200) when degraded so Docker healthchecks, reverse proxies,
+    // and load balancers stop routing to an app whose database is down.
+    let status = if db_ok {
+        axum::http::StatusCode::OK
+    } else {
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(json!({
+            "status": if db_ok { "ok" } else { "degraded" },
+            "database": db_ok,
+        })),
+    )
 }
 
 // ---------------------------------------------------------------- create
