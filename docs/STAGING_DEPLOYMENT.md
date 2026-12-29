@@ -1,27 +1,29 @@
 # Staging deployment guide — Risk-Management
 
-**Status: PREPARED — not yet deployed (2026-12-29).** Everything in the
-repository is ready to deploy; the remaining steps need your hosting account,
+**Status: PREPARED — not yet deployed (2026-12-29; PR #1 merged into `main`,
+merge commit `f57507a`).** Everything in the repository is ready to deploy
+from `main`; the remaining steps need your hosting account,
 a small spend approval (~€6/month), and ~20 minutes of commands on the host.
 This guide assumes: staging only, synthetic test data only, no production
 data, no production database. The production system `cash` is untouched.
 
 ## 0. What is already done
 
-- Repository audited: working tree clean, everything pushed to
-  `arena/5d128b45-risk-management` (HEAD `975d9d6` + staging artifacts).
+- Repository audited: working tree clean; the platform is merged into
+  `main` (PR #1, merge commit `f57507a`) — staging deploys track `main`.
 - Pre-staging readiness audit complete (`docs/READINESS_AUDIT.md`): all
   code-level findings fixed.
 - GitHub Actions CI configured (`.github/workflows/ci.yml`, triggers on
-  `push` + `pull_request`): 10 jobs — format, clippy, unit tests,
-  PostgreSQL 16 integration (9 tests), Playwright browser E2E (15 screens:
+  `push` + `pull_request`): 11 jobs — format, clippy, unit tests,
+  PostgreSQL 16 integration (10 tests), Playwright browser E2E (15 screens:
   login, roles/scopes, ticket lifecycle, reporting wizard, iScore lazy-load),
   frontend syntax + secret scan, reporting provenance, lockfile, auto-format,
-  backup/restore rehearsal. All green on the latest runs.
-- Pull request prepared for your review (**not merged** — merge only on your
-  approval): https://github.com/fadiRamzy/Risk-Management/pull/1
-  (`arena/5d128b45-risk-management` → `main`). Until merged, deploy staging
-  from the arena branch (or a tag cut from it).
+  backup/restore rehearsal, and a staging compose smoke job (full split-role
+  compose stack: migrations as owner, restricted-role boot, synthetic seed
+  re-run idempotency, smoke test). All green on the latest runs.
+- Pull request #1 **merged** into `main` on 2026-12-29 (merge commit
+  `f57507a`): https://github.com/fadiRamzy/Risk-Management/pull/1 — all CI
+  jobs were green on the PR and remain green on `main`.
 - Deployment artifacts in-repo: `Dockerfile` (locked build, non-root),
   `docker-compose.staging.yml` (app + PostgreSQL 16 + optional Caddy TLS),
   `.env.staging.example`, `scripts/seed-staging.py` (synthetic data),
@@ -62,25 +64,40 @@ SSH into the VPS, then:
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"   # then log out/in
 
-# 2. Fetch the code (public repo) and enter the staging directory
+# 2. Fetch the code (public repo, main branch) and enter the staging directory
 git clone https://github.com/fadiRamzy/Risk-Management.git /opt/risk-staging
 cd /opt/risk-staging
-git checkout arena/5d128b45-risk-management   # until the PR to main is merged
+git checkout main
 
-# 3. Configure secrets (generated locally on the host, never committed)
+# 3. Configure secrets (generated locally on the host, never committed).
+#    TWO database passwords by design: migrator/owner vs restricted runtime.
 cp .env.staging.example .env.staging
-# fill POSTGRES_PASSWORD and JWT_SECRET with fresh values:
-openssl rand -hex 32   # paste into POSTGRES_PASSWORD=
+openssl rand -hex 32   # paste into POSTGRES_PASSWORD= (migrator/owner role)
+openssl rand -hex 32   # paste into POSTGRES_APP_PASSWORD= (restricted runtime role)
 openssl rand -hex 64   # paste into JWT_SECRET=
 # (the server refuses to boot with the CHANGE_ME placeholders)
 
-# 4. Build and start (app on 127.0.0.1:8080, DB on 127.0.0.1:5433)
-docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
-docker compose -f docker-compose.staging.yml ps        # db should become healthy, then app up
+# 4. Start the database (migrator-owned). The init script creates the
+#    restricted risk_app runtime role with least-privilege default grants.
+docker compose -f docker-compose.staging.yml --env-file .env.staging up -d db
 
-# 5. Bootstrap the first department manager (synthetic staging account)
+# 5. Apply migrations AS THE MIGRATOR, then harden runtime-role privileges
+docker compose -f docker-compose.staging.yml --env-file .env.staging --profile migrate run --rm migrate
+set -a; . ./.env.staging; set +a
+docker compose -f docker-compose.staging.yml exec -T -e PGPASSWORD db \
+  psql -h 127.0.0.1 -U risk_migrator -d risk_management \
+  -v ON_ERROR_STOP=1 -f /opt/db-hardening.sql
+
+# 6. Start the app (connects as restricted risk_app; serves on 127.0.0.1:8080)
+docker compose -f docker-compose.staging.yml --env-file .env.staging up -d app
+docker compose -f docker-compose.staging.yml ps
+
+# 7. Bootstrap the first department manager (synthetic staging account).
+#    Generate its password in this shell; it stays only in your environment
+#    (needed again in §4) and is never printed by the tooling.
+export STAGING_ADMIN_PASSWORD="$(openssl rand -hex 16)"
 docker compose -f docker-compose.staging.yml exec \
-  -e RISK_BOOTSTRAP_PASSWORD='staging-admin-123' app \
+  -e RISK_BOOTSTRAP_PASSWORD="$STAGING_ADMIN_PASSWORD" app \
   /app/risk-management create-user \
   --email dept-staging@rm.local --name "Staging Dept Manager" \
   --role risk_department_manager --scope-mode national
@@ -115,10 +132,16 @@ Caddy obtains certificates automatically. Also set
 ## 4. Seed synthetic data and verify (task: post-deploy checks)
 
 ```bash
-# Seed governorate/region/branches + synthetic officer, scoped manager, tickets
+# Generate the synthetic officer/manager passwords in this shell (the scripts
+# require them explicitly and never print them). Keep this same shell session
+# for the manual logins below; STAGING_ADMIN_PASSWORD is exported from §3.
+export STAGING_OFFICER_PASSWORD="$(openssl rand -hex 16)"
+export STAGING_MANAGER_PASSWORD="$(openssl rand -hex 16)"
+
+# Seed governorate/region/branches + synthetic officer, scoped manager, tickets.
+# Fully idempotent: re-running reuses everything and creates no duplicates.
 STAGING_SYNTHETIC=1 \
 STAGING_ADMIN_EMAIL=dept-staging@rm.local \
-STAGING_ADMIN_PASSWORD='staging-admin-123' \
 STAGING_BASE_URL=http://127.0.0.1:8080 \
 python3 scripts/seed-staging.py
 
@@ -130,12 +153,13 @@ STAGING_BASE_URL=http://127.0.0.1:8080 bash scripts/smoke-staging.sh
 Then verify manually in the browser (all of these are also covered by the
 Playwright E2E job in CI against the identical stack):
 
-- [ ] Login as `officer-staging@rm.local` / `staging-officer-123` → dashboard
-      shows only the officer's own (synthetic) tickets.
-- [ ] Login as `areamgr-staging@rm.local` / `staging-manager-123` → scoped
-      visibility limited to the seeded branch.
-- [ ] Login as `dept-staging@rm.local` → national visibility; Users and
-      Geography admin pages accessible.
+- [ ] Login as `officer-staging@rm.local` with `$STAGING_OFFICER_PASSWORD`
+      (from your shell env) → dashboard shows only the officer's own
+      (synthetic) tickets.
+- [ ] Login as `areamgr-staging@rm.local` with `$STAGING_MANAGER_PASSWORD`
+      → scoped visibility limited to the seeded branch.
+- [ ] Login as `dept-staging@rm.local` with `$STAGING_ADMIN_PASSWORD`
+      → national visibility; Users and Geography admin pages accessible.
 - [ ] Open a ticket → walk the lifecycle (approval → availability →
       movement → visit → report submit → correction → final decision).
 - [ ] Open `/reporting/index.html?ticket=<code>` from the ticket → wizard
@@ -151,7 +175,7 @@ required — see `docs/DEPLOYMENT.md` §5):
 ```cron
 # crontab -e  (staging host): nightly 02:30 dump, keep 7 days of staging dumps
 30 2 * * * cd /opt/risk-staging && set -a && . ./.env.staging && set +a && \
-  PGHOST=127.0.0.1 PGPORT=${STAGING_DB_PORT:-5433} PGUSER=risk_app \
+  PGHOST=127.0.0.1 PGPORT=${STAGING_DB_PORT:-5433} PGUSER=risk_migrator \
   PGPASSWORD=$POSTGRES_PASSWORD PGDATABASE=risk_management \
   BACKUP_DIR=/opt/risk-staging/backups BACKUP_RETENTION_DAYS=7 \
   ./scripts/backup.sh >> /var/log/risk-backup.log 2>&1
@@ -162,8 +186,12 @@ Weekly: run `./scripts/restore-check.sh` with the same `PG*` env and confirm
 
 ## 6. Updates and rollback
 
-- **Update:** `git pull` (or checkout the new ref) → take a fresh dump (§5) →
-  `docker compose ... up -d --build`. Migrations apply automatically at boot.
+- **Update:** `git pull` on `main` → take a fresh dump (§5) → rebuild →
+  apply migrations **as the migrator**
+  (`docker compose ... --profile migrate run --rm migrate`) → re-run
+  `/opt/db-hardening.sql` → `up -d app`. The app also checks for pending
+  migrations at boot, but as the restricted role it cannot apply them —
+  that fail-fast is intentional.
 - **Rollback:** check out the previous commit/tag, rebuild, start; if the new
   version applied migrations, restore the pre-deploy dump first
   (`docs/DEPLOYMENT.md` §7). The app drains connections gracefully on
@@ -176,9 +204,9 @@ Weekly: run `./scripts/restore-check.sh` with the same `PG*` env and confirm
    `staging.<IP>.nip.io` name in `STAGING_DOMAIN`.
 3. **Run §3–§4 commands** on the host (or ask the agent to walk through the
    output with you step by step).
-4. **Review and merge the PR** `arena/5d128b45-risk-management` → `main` when
-   satisfied (agent will not merge without your approval). After merging,
-   staging deploys should track `main`.
+4. ~~Review and merge PR #1~~ — **done**: PR #1 is merged into `main`
+   (`f57507a`); staging deploys track `main`. Future changes go through new
+   PRs, which the agent will not merge without your approval.
 5. **Rotate legacy `cash` workflow tokens** in GitHub (external production
    repo — untouched by this workstream; see readiness audit §6).
 

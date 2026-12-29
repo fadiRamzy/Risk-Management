@@ -1077,3 +1077,114 @@ async fn history_tables_reject_delete() {
 
     srv.task.abort();
 }
+
+/// Replace the userinfo segment of a postgres URL (keeps host/db/query intact).
+fn swap_userinfo(url: &str, user: &str, password: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => match rest.split_once('@') {
+            Some((_userinfo, host_and_db)) => {
+                format!("{scheme}://{user}:{password}@{host_and_db}")
+            }
+            None => url.to_string(),
+        },
+        None => url.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn restricted_runtime_role_privileges() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED restricted_runtime_role_privileges: TEST_DATABASE_URL not set");
+        return;
+    };
+    // Mirror the staging privilege model (docs/DEPLOYMENT.md §4,
+    // staging/db-init/10-create-app-role.sh + staging/db-hardening.sql)
+    // under a throwaway role: the runtime role must be able to operate
+    // (read operational tables, append audit rows) but must not UPDATE or
+    // DELETE history (privilege layer under the trigger layer) nor run DDL.
+    let suffix: String = Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(8)
+        .collect();
+    let role = format!("risk_t_{suffix}");
+    let password = "restricted-test-password-1";
+    let setup = &srv.pool;
+
+    sqlx::query(&format!(
+        "CREATE ROLE {role} LOGIN PASSWORD '{password}'"
+    ))
+    .execute(setup)
+    .await
+    .expect("create throwaway role");
+    for grant in [
+        format!("GRANT USAGE ON SCHEMA public TO {role}"),
+        format!(
+            "GRANT SELECT, INSERT, UPDATE ON governorates, regions, branches, \
+             users, user_scopes, tickets, reports TO {role}"
+        ),
+        format!(
+            "GRANT SELECT, INSERT ON ticket_activities, ticket_schedules, \
+             audit_logs TO {role}"
+        ),
+        format!("GRANT USAGE, SELECT ON SEQUENCE ticket_code_seq TO {role}"),
+        format!("GRANT SELECT ON _sqlx_migrations TO {role}"),
+    ] {
+        sqlx::query(&grant)
+            .execute(setup)
+            .await
+            .expect("apply staging-style grant");
+    }
+
+    let base_url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let restricted_url = swap_userinfo(&base_url, &role, password);
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&restricted_url)
+        .await
+        .expect("connect as restricted role");
+
+    // Read operational data + append an audit row: allowed.
+    let _ = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .expect("restricted role SELECT users");
+    sqlx::query("INSERT INTO audit_logs (action) VALUES ('restricted_role_probe')")
+        .execute(&pool)
+        .await
+        .expect("restricted role INSERT audit_logs");
+
+    // History modification: denied at the privilege layer.
+    let upd = sqlx::query(
+        "UPDATE audit_logs SET action = 'x' WHERE action = 'restricted_role_probe'",
+    )
+    .execute(&pool)
+    .await;
+    assert!(upd.is_err(), "restricted role must not UPDATE history");
+    let del = sqlx::query("DELETE FROM audit_logs WHERE action = 'restricted_role_probe'")
+        .execute(&pool)
+        .await;
+    assert!(del.is_err(), "restricted role must not DELETE history");
+
+    // DDL: denied.
+    let ddl = sqlx::query("CREATE TABLE restricted_probe (id int)")
+        .execute(&pool)
+        .await;
+    assert!(ddl.is_err(), "restricted role must not run DDL");
+
+    pool.close().await;
+    let _ = sqlx::query(&format!(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '{role}'"
+    ))
+    .execute(setup)
+    .await;
+    let _ = sqlx::query(&format!("DROP OWNED BY {role}"))
+        .execute(setup)
+        .await;
+    let _ = sqlx::query(&format!("DROP ROLE {role}"))
+        .execute(setup)
+        .await;
+
+    srv.task.abort();
+}

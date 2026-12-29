@@ -1,5 +1,8 @@
 //! Risk Management binary.
 //! - Default: run migrations and serve HTTP (API + static frontend).
+//! - `migrate` subcommand: apply pending migrations using DATABASE_URL and
+//!   exit. Run with migration-owner credentials (see docs/DEPLOYMENT.md §4)
+//!   so the long-running server can use a restricted runtime role.
 //! - `create-user` subcommand: bootstrap/admin account creation, e.g.
 //!   `cargo run -- create-user --email boss@cash-eg.org --name "Risk Dept Manager" \
 //!   --role risk_department_manager --scope-mode national`
@@ -26,6 +29,10 @@ async fn main() {
     let _ = dotenvy::dotenv();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(|a| a == "migrate").unwrap_or(false) {
+        run_migrations_cli().await;
+        return;
+    }
     if args.first().map(|a| a == "create-user").unwrap_or(false) {
         create_user_cli(&args[1..]).await;
         return;
@@ -50,6 +57,25 @@ async fn shutdown_signal() {
         let _ = tokio::signal::ctrl_c().await;
     }
     tracing::info!("shutdown signal received");
+}
+
+/// `migrate` subcommand: apply pending migrations with DATABASE_URL and exit.
+/// Deliberately needs only DATABASE_URL (no JWT_SECRET) so it can run with
+/// migration-owner credentials in deployment pipelines.
+async fn run_migrations_cli() {
+    let database_url =
+        std::env::var("DATABASE_URL").expect("DATABASE_URL is required (see .env.example)");
+    assert!(
+        !database_url.trim().is_empty(),
+        "DATABASE_URL must not be empty"
+    );
+    let pool = connect_pool(&database_url).await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("database migration failed");
+    println!("migrations applied");
+    pool.close().await;
 }
 
 async fn connect_pool(database_url: &str) -> sqlx::PgPool {

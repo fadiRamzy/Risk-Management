@@ -6,12 +6,17 @@
 # Env:
 #   STAGING_BASE_URL        default http://127.0.0.1:8080
 #   STAGING_OFFICER_EMAIL   default officer-staging@rm.local (from seed-staging.py)
-#   STAGING_OFFICER_PASSWORD default staging-officer-123 (synthetic!)
+#   STAGING_OFFICER_PASSWORD  REQUIRED (the synthetic password you generated
+#                             when seeding; never printed, never defaulted)
 set -uo pipefail
 
 BASE="${STAGING_BASE_URL:-http://127.0.0.1:8080}"
 OFFICER_EMAIL="${STAGING_OFFICER_EMAIL:-officer-staging@rm.local}"
-OFFICER_PASSWORD="${STAGING_OFFICER_PASSWORD:-staging-officer-123}"
+OFFICER_PASSWORD="${STAGING_OFFICER_PASSWORD:-}"
+if [ -z "$OFFICER_PASSWORD" ]; then
+    echo "error: STAGING_OFFICER_PASSWORD is required (the synthetic password passed to seed-staging.py)" >&2
+    exit 2
+fi
 JAR="$(mktemp)"
 trap 'rm -f "$JAR"' EXIT
 
