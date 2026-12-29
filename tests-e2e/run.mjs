@@ -401,6 +401,43 @@ async function main() {
     await ctx.close();
   });
 
+  await screen('13-mobile-layout', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(BASE + '/login.html');
+    await page.fill('#email', 'officer-a@rm.local');
+    await page.fill('#password', PW);
+    await page.click('#loginBtn');
+    await page.waitForURL('**/index.html**');
+    await page.waitForFunction((c) => document.body.innerText.includes(c), codeA);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert(overflow <= 1, 'no horizontal page overflow at 390px, overflow=' + overflow);
+    await shot(page, '13-mobile-dashboard');
+    await ctx.close();
+  });
+
+  await screen('14-wizard-steps-and-plaintext', async () => {
+    const { ctx, page } = await loginPage(browser, 'officer-a@rm.local', PW);
+    await page.goto(`${BASE}/ticket.html?id=${codeA}`);
+    await page.waitForFunction(() => !document.getElementById('content').classList.contains('hidden'));
+    const [reportPage] = await Promise.all([ctx.waitForEvent('page'), page.click('#openReporting')]);
+    await reportPage.waitForLoadState('load');
+    reportPage.setDefaultTimeout(20000);
+    for (let step = 1; step <= 8; step++) {
+      await reportPage.click(`.step-tab[data-step="${step}"]`);
+      await reportPage.waitForFunction(
+        (n) => document.getElementById('stepCounter') && document.getElementById('stepCounter').textContent.includes('الخطوة ' + n + ' من 8'),
+        step,
+      );
+    }
+    const plain = await reportPage.evaluate(() => window.buildPlainText());
+    assert(typeof plain === 'string' && plain.includes('عميل الاختبار أ'), 'buildPlainText generates ticket client text');
+    await shot(reportPage, '14-wizard-step8');
+    await reportPage.close();
+    await ctx.close();
+  });
+
   await browser.close();
   console.log(failures === 0 ? 'E2E RESULT: ALL SCREENS PASSED' : `E2E RESULT: ${failures} SCREEN(S) FAILED`);
   process.exit(failures === 0 ? 0 : 1);
