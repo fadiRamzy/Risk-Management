@@ -3,6 +3,7 @@
    Prints E2E-PASS / E2EFAIL lines; exits non-zero if any screen fails. */
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
+import { buildIscorePdf, buildImageOnlyPdf } from './iscore-fixture.mjs';
 
 const BASE = process.env.E2E_BASE_URL || 'http://127.0.0.1:8080';
 const SHOTS = '/tmp/e2e-shots';
@@ -324,8 +325,8 @@ async function main() {
     await reportPage.evaluate(() => window.openExtractModal('client', null));
     // Libraries lazy-load on file selection (handleExtractFile); feed a minimal PDF.
     await reportPage.locator('#exFileInput').setInputFiles({
-      name: 'iscore-test.pdf', mimeType: 'application/pdf',
-      buffer: Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'),
+      name: 'synthetic-iscore.pdf', mimeType: 'application/pdf',
+      buffer: buildIscorePdf(), // SYNTHETIC fixture: invented data only (see iscore-fixture.mjs)
     });
     try {
       await reportPage.waitForFunction(() => !!window.IscoreParser && typeof window.IscoreParser.analyzeText === 'function', null, { timeout: 10000 });
@@ -346,6 +347,81 @@ async function main() {
         typeof window.buildPlainText === 'function' && typeof window.copyReport === 'function';
     });
     assert(parserOk, 'original IscoreParser + buildPlainText + copyReport present');
+    // SYNTHETIC two-page detailed-format fixture: verify the exact extracted
+    // values through the real pdf.js path (exExtractPdfText in the wizard
+    // page), then the modal list, the wizard import mapping, and draft sync.
+    const analysis = await reportPage.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const file = new File([bytes], 'synthetic-iscore.pdf', { type: 'application/pdf' });
+      const text = await window.exExtractPdfText(file, window.pdfjsLib);
+      const lookup = await window.exGetCodesLookup();
+      return await window.IscoreParser.analyzeText(text, lookup);
+    }, buildIscorePdf().toString('base64'));
+    assert(analysis.detection.format === 'detailed' && analysis.detection.recognized === true,
+      'fixture detected as detailed format: ' + JSON.stringify(analysis.detection));
+    const EXPECTED_CLIENT = {
+      name: 'كريم سامي عبد الحميد النجار', nationalId: '29912319999991', score: '612',
+      dob: '12 مارس 1990', queryDate: '5 يناير 2026', gender: 'ذكر',
+      maritalStatus: 'متزوج', occupation: 'موظف',
+    };
+    for (const [k, v] of Object.entries(EXPECTED_CLIENT)) {
+      assert(analysis.client[k] === v, `client.${k}: expected ${JSON.stringify(v)}, got ${JSON.stringify(analysis.client[k])}`);
+    }
+    const EXPECTED_FACILITIES = [
+      { index: 1, code: 'TESTBNK1', name: 'غير معروف', type: 'قرض شخصي', date: '15 يونيو 2023',
+        amount: '250,000', installment: '5,400', lastPayment: '5,400', relationship: 'ضامن شخصي',
+        outstandingBalance: '231,500', status: 'ساري', closeDate: null, delayDays: '0',
+        overdueAmount: '0', delay: 'منتظم' },
+      { index: 2, code: 'TESTBNK2', name: 'غير معروف', type: 'بطاقة ائتمانية', date: '10 أبريل 2022',
+        amount: '80,000', installment: '2,000', lastPayment: 'غير متاح', relationship: 'مقترض / حامل البطاقة الأساسية',
+        outstandingBalance: 'غير متاح', status: 'مغلق', closeDate: '20 فبراير 2025', delayDays: '20',
+        overdueAmount: '1,500', delay: 'متأخر (حتى 30 يوم)' },
+    ];
+    assert(analysis.facilities.length === 2, 'expected 2 facilities, got ' + analysis.facilities.length);
+    EXPECTED_FACILITIES.forEach((exp, i) => {
+      for (const [k, v] of Object.entries(exp)) {
+        assert(analysis.facilities[i][k] === v,
+          `facilities[${i}].${k}: expected ${JSON.stringify(v)}, got ${JSON.stringify(analysis.facilities[i][k])}`);
+      }
+    });
+    const EXPECTED_SUMMARY = {
+      totalFacilities: 2, activeFacilities: 1, closedFacilities: 1, otherStatusFacilities: 0,
+      institutionsCount: 2, totalCreditAmount: 330000, totalOutstandingBalance: 231500,
+      totalInstallments: 7400, delayedFacilitiesCount: 1, totalOverdueAmount: 1500,
+      bouncedChecksCount: 2, bouncedChecksAmount: 15000,
+    };
+    for (const [k, v] of Object.entries(EXPECTED_SUMMARY)) {
+      assert(analysis.creditSummary[k] === v, `creditSummary.${k}: expected ${v}, got ${analysis.creditSummary[k]}`);
+    }
+    assert(analysis.timeline.length === 4, 'expected 4 timeline events, got ' + analysis.timeline.length);
+    assert(analysis.timeline.map((e) => e.type).join(',') === 'منح تسهيل,تأخير سداد,منح تسهيل,إغلاق تسهيل',
+      'timeline order: ' + analysis.timeline.map((e) => e.type).join(','));
+    assert(analysis.timeline[0].date === '2022-04-10' && analysis.timeline[3].date === '2025-02-20',
+      'timeline anchors: ' + analysis.timeline.map((e) => e.date).join(','));
+    await reportPage.waitForSelector('.ex-record-item', { timeout: 15000 });
+    const modalText = await reportPage.locator('#exRecordList').innerText();
+    for (const needle of ['قرض شخصي', '250,000', 'ساري', 'بطاقة ائتمانية', '80,000', 'مغلق', 'غير معروف']) {
+      assert(modalText.includes(needle), 'extraction modal lists ' + needle);
+    }
+    await reportPage.click('#exSelectAllOpt');
+    await reportPage.click('#exImportBtn');
+    await reportPage.waitForFunction(() => !document.getElementById('exModalOverlay').classList.contains('show'));
+    const wizardRecords = await reportPage.evaluate(() =>
+      clientScoreRecords.map((r) => ({ bank: r.bank, ltype: r.ltype, date: r.date, amount: r.amount, inst: r.inst, delay: r.delay })));
+    const EXPECTED_RECORDS = [
+      { bank: '', ltype: 'ضامن شخصي', date: '2023-06-15', amount: '250000', inst: '5400', delay: '0' },
+      { bank: '', ltype: 'مقترض / حامل البطاقة الأساسية', date: '2022-04-10', amount: '80000', inst: '2000', delay: '20' },
+    ];
+    assert(JSON.stringify(wizardRecords) === JSON.stringify(EXPECTED_RECORDS),
+      'wizard import mapping: ' + JSON.stringify(wizardRecords));
+    await reportPage.waitForFunction(async (code) => {
+      try {
+        const r = await fetch('/api/tickets/' + encodeURIComponent(code) + '/report-draft');
+        const j = await r.json();
+        const recs = j.draft_data && j.draft_data.clientScoreRecords;
+        return Array.isArray(recs) && recs.length === 2 && recs[0].amount === '250000' && recs[1].delay === '20';
+      } catch (e) { return false; }
+    }, codeA, { timeout: 15000 });
     // central draft sync: edit a field, poll the central draft until the debounced PUT lands.
     // Wizard draft shape: { v, currentStep, fields: { clientName, ... }, ... } (original).
     await reportPage.fill('#clientName', 'عميل الاختبار أ المعدل');
@@ -365,6 +441,51 @@ async function main() {
       throw new Error('central draft not synced :: ' + JSON.stringify(draft && draft.draft_data).slice(0, 300));
     }
     await shot(reportPage, '08-reporting-wizard');
+    await reportPage.close();
+    await ctx.close();
+  });
+
+  await screen('08b-iscore-negatives', async () => {
+    const { ctx, page } = await loginPage(browser, 'officer-a@rm.local', PW);
+    await page.goto(`${BASE}/ticket.html?id=${codeA}`);
+    await page.waitForFunction(() => !document.getElementById('content').classList.contains('hidden'));
+    const [reportPage] = await Promise.all([
+      ctx.waitForEvent('page'),
+      page.click('#openReporting'),
+    ]);
+    reportPage.setDefaultTimeout(20000);
+    // Image-only PDF (no text layer): graceful manual-entry fallback, no OCR.
+    await reportPage.evaluate(() => window.openExtractModal('client', null));
+    await reportPage.locator('#exFileInput').setInputFiles({
+      name: 'synthetic-image-only.pdf', mimeType: 'application/pdf', buffer: buildImageOnlyPdf(),
+    });
+    await reportPage.waitForFunction(() =>
+      document.getElementById('exStatus').textContent.includes('تعذر التعرف على تنسيق الملف'),
+      null, { timeout: 15000 });
+    assert(await reportPage.locator('.ex-record-item').count() === 0,
+      'image-only PDF must not produce records (no OCR)');
+    // Truncated/malformed PDF: controlled error message, no crash.
+    await reportPage.evaluate(() => window.openExtractModal('client', null));
+    await reportPage.locator('#exFileInput').setInputFiles({
+      name: 'synthetic-truncated.pdf', mimeType: 'application/pdf',
+      buffer: buildIscorePdf().subarray(0, 180),
+    });
+    await reportPage.waitForFunction(() =>
+      document.getElementById('exStatus').textContent.includes('خطأ أثناء المعالجة'),
+      null, { timeout: 15000 });
+    // Unrecognized text: unknown format, null client fields, empty facilities.
+    const unk = await reportPage.evaluate(async () =>
+      await window.IscoreParser.analyzeText('نص حر عادي لا يحتوي على أي بيانات ائتمانية 12345', new Map()));
+    assert(unk.detection.format === 'unknown' && unk.detection.recognized === false,
+      'unrecognized text format: ' + JSON.stringify(unk.detection));
+    assert(unk.client.name === null && unk.client.nationalId === null && unk.client.score === null,
+      'unrecognized text client fields must be null: ' + JSON.stringify(unk.client));
+    assert(Array.isArray(unk.facilities) && unk.facilities.length === 0,
+      'unrecognized text must yield zero facilities');
+    assert(unk.creditSummary.totalFacilities === 0 && unk.creditSummary.totalCreditAmount === null,
+      'unrecognized text summary must be empty/null: ' + JSON.stringify(unk.creditSummary));
+    assert(unk.diagnostics.some((d) => d.stage === 'كشف التنسيق'),
+      'unrecognized text must carry a format-detection diagnostic');
     await reportPage.close();
     await ctx.close();
   });
