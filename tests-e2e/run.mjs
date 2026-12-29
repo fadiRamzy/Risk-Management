@@ -262,6 +262,8 @@ async function main() {
       return el ? el.value : '';
     });
     assert(client === 'عميل الاختبار أ', 'client prefilled from ticket, got: ' + client);
+    // iScore parser + pdf.js lazy-load when the extraction modal opens (original design).
+    await reportPage.evaluate(() => window.openExtractModal('client', null));
     await reportPage.waitForFunction(() => !!window.IscoreParser && typeof window.IscoreParser.analyzeText === 'function');
     const parserOk = await reportPage.evaluate(() => {
       const IP = window.IscoreParser;
