@@ -18,9 +18,10 @@ data, no production database. The production system `cash` is untouched.
   login, roles/scopes, ticket lifecycle, reporting wizard, iScore lazy-load),
   frontend syntax + secret scan, reporting provenance, lockfile, auto-format,
   backup/restore rehearsal. All green on the latest runs.
-- Pull request `arena/5d128b45-risk-management` → `main` prepared for your
-  review (**not merged** — merge only on your approval). Until merged, deploy
-  staging from the arena branch (or a tag cut from it).
+- Pull request prepared for your review (**not merged** — merge only on your
+  approval): https://github.com/fadiRamzy/Risk-Management/pull/1
+  (`arena/5d128b45-risk-management` → `main`). Until merged, deploy staging
+  from the arena branch (or a tag cut from it).
 - Deployment artifacts in-repo: `Dockerfile` (locked build, non-root),
   `docker-compose.staging.yml` (app + PostgreSQL 16 + optional Caddy TLS),
   `.env.staging.example`, `scripts/seed-staging.py` (synthetic data),
