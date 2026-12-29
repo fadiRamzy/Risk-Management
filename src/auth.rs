@@ -69,9 +69,10 @@ pub fn validate_email(email: &str) -> ApiResult<String> {
     let ok = cleaned.len() >= 5
         && cleaned.len() <= 254
         && cleaned.contains('@')
-        && cleaned.rsplit('@').next().is_some_and(|domain| {
-            domain.contains('.') && !domain.starts_with('.')
-        })
+        && cleaned
+            .rsplit('@')
+            .next()
+            .is_some_and(|domain| domain.contains('.') && !domain.starts_with('.'))
         && !cleaned.contains(char::is_whitespace);
     if !ok {
         return Err(ApiError::bad_request("invalid email address"));
