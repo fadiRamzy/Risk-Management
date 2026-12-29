@@ -30,6 +30,28 @@ async function apiLogin(email, password) {
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
   return cookie;
 }
+// Administrator-issued passwords are flagged must-change server-side.
+// Complete the mandatory change (idempotently) so browser logins below use
+// the rotated password. Tries initial, then rotated, so re-runs work.
+async function rotateIfNeeded(email, initial, rotated) {
+  for (const candidate of [initial, rotated]) {
+    const r = await fetch(BASE + '/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password: candidate }),
+    });
+    if (!r.ok) continue;
+    const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+    const body = await r.json().catch(() => ({}));
+    if (body && body.user && body.user.must_change_password) {
+      const ch = await api(cookie, 'POST', '/api/auth/change-password',
+        { current_password: candidate, new_password: rotated });
+      assert(ch.status === 200, `mandatory change for ${email}: ${ch.status} ${ch.text}`);
+      return apiLogin(email, rotated);
+    }
+    return cookie;
+  }
+  throw new Error(`seed login failed for ${email}`);
+}
 async function api(cookie, method, path, body) {
   const r = await fetch(BASE + path, {
     method, headers: { 'Content-Type': 'application/json', Cookie: cookie },
@@ -40,10 +62,13 @@ async function api(cookie, method, path, body) {
   return { status: r.status, json, text };
 }
 
-const PW = 'e2e-password-123';
+const PW_INITIAL = 'e2e-password-123';  // administrator-issued (API/CLI creation)
+const PW = 'e2e-password-456';          // after mandatory rotation
+const DEPT_INITIAL = 'e2e-dept-pass-123';
+const DEPT_PW = 'e2e-dept-pass-456';
 const seed = {};
 async function seedAll() {
-  const deptCookie = await apiLogin('dept@rm.local', 'e2e-dept-pass-123');
+  const deptCookie = await rotateIfNeeded('dept@rm.local', DEPT_INITIAL, DEPT_PW);
   seed.deptCookie = deptCookie;
   const govs = (await api(deptCookie, 'GET', '/api/governorates')).json.governorates;
   assert(govs && govs.length >= 1, 'governorates seeded');
@@ -60,9 +85,10 @@ async function seedAll() {
   seed.branchB = await mkBranch('فرع الاختبار ب');
   const mkUser = async (email, role, scope_mode, scopes) => {
     const u = await api(deptCookie, 'POST', '/api/users', {
-      email, full_name: email, password: PW, role, scope_mode, phone: '01000000000', employee_code: '', scopes: scopes || [],
+      email, full_name: email, password: PW_INITIAL, role, scope_mode, phone: '01000000000', employee_code: '', scopes: scopes || [],
     });
     assert(u.status === 201, `create user ${email}: ${u.status} ${u.text}`);
+    await rotateIfNeeded(email, PW_INITIAL, PW);
     return u.json;
   };
   seed.officerA = await mkUser('officer-a@rm.local', 'risk_officer', 'scoped');
@@ -135,6 +161,35 @@ async function main() {
     await ctx.close();
   });
 
+  await screen('01b-must-change-password-browser-flow', async () => {
+    const email = `mustchange-${Date.now()}@rm.local`;
+    const initial = 'initial-pass-123';
+    const chosen = 'chosen-pass-456';
+    const u = await api(seed.deptCookie, 'POST', '/api/users', {
+      email, full_name: 'Must Change E2E', password: initial,
+      role: 'risk_officer', scope_mode: 'scoped', phone: '01000000000', employee_code: '', scopes: [],
+    });
+    assert(u.status === 201, 'create must-change user ' + u.status);
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(BASE + '/login.html');
+    await page.fill('#email', email);
+    await page.fill('#password', initial);
+    await page.click('#loginBtn');
+    await page.waitForURL('**/change-password.html**');
+    assert(page.url().includes('/change-password.html'), 'forced redirect to change-password page: ' + page.url());
+    await page.fill('#currentPassword', initial);
+    await page.fill('#newPassword', chosen);
+    await page.fill('#confirmPassword', chosen);
+    await page.click('#changeBtn');
+    await page.waitForURL('**/login.html**');
+    const second = await loginPage(browser, email, chosen);
+    await second.page.waitForSelector('#ticketsBody');
+    await ctx.close();
+    await second.ctx.close();
+  });
+
   await screen('02-session-persistence-and-officer-dashboard', async () => {
     const { ctx, page } = await loginPage(browser, 'officer-a@rm.local', PW);
     await page.waitForFunction((c) => document.body.innerText.includes(c), codeA);
@@ -147,7 +202,7 @@ async function main() {
   });
 
   await screen('03-manager-dashboard-filter', async () => {
-    const { ctx, page } = await loginPage(browser, 'dept@rm.local', 'e2e-dept-pass-123');
+    const { ctx, page } = await loginPage(browser, 'dept@rm.local', DEPT_PW);
     await page.waitForFunction((c) => document.body.innerText.includes(c), codeA);
     await page.fill('#fSearch', codeA);
     await page.click('#applyFilters');
@@ -168,7 +223,7 @@ async function main() {
   });
 
   await screen('04-create-ticket-ui', async () => {
-    const { ctx, page } = await loginPage(browser, 'dept@rm.local', 'e2e-dept-pass-123');
+    const { ctx, page } = await loginPage(browser, 'dept@rm.local', DEPT_PW);
     await page.click('#navNewTicket');
     await page.waitForURL('**/ticket-new.html**');
     await page.waitForFunction(() => document.getElementById('gov').options.length > 1);
@@ -213,7 +268,7 @@ async function main() {
   });
 
   await screen('06-manager-reschedule-ui', async () => {
-    const { ctx, page } = await loginPage(browser, 'dept@rm.local', 'e2e-dept-pass-123');
+    const { ctx, page } = await loginPage(browser, 'dept@rm.local', DEPT_PW);
     await page.goto(`${BASE}/ticket.html?id=${codeA}`);
     await page.waitForFunction(() => !document.getElementById('content').classList.contains('hidden'));
     await page.fill('#rsDate', '2027-01-17');
@@ -322,7 +377,7 @@ async function main() {
       draft_data: { clientName: 'عميل الاختبار أ' }, plain_text: 'تقرير اختبار المتصفح', html_snapshot: '<p>e2e</p>', source: 'generated',
     });
     assert(sub.status === 200, 'officer submit report ' + sub.status);
-    const { ctx, page } = await loginPage(browser, 'dept@rm.local', 'e2e-dept-pass-123');
+    const { ctx, page } = await loginPage(browser, 'dept@rm.local', DEPT_PW);
     await page.goto(`${BASE}/ticket.html?id=${codeA}`);
     await page.waitForFunction(() => !document.getElementById('content').classList.contains('hidden'));
     await page.waitForFunction(() => !document.getElementById('reportPanel').classList.contains('hidden'));
@@ -373,7 +428,7 @@ async function main() {
   });
 
   await screen('11-geography-and-users-ui', async () => {
-    const { ctx, page } = await loginPage(browser, 'dept@rm.local', 'e2e-dept-pass-123');
+    const { ctx, page } = await loginPage(browser, 'dept@rm.local', DEPT_PW);
     await page.goto(BASE + '/geo.html');
     await page.waitForFunction(() => document.getElementById('govBody').children.length >= 1);
     await page.selectOption('#regionGov', seed.gov.id);

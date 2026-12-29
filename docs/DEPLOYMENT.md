@@ -168,7 +168,9 @@ and keep the logical dumps as the portable baseline.
    governorates), stop it, then start it with the app role and production env.
 5. Bootstrap the first department manager:
    `risk-management create-user --email … --name … --role risk_department_manager --scope-mode national`
-   (password via `--password` or `RISK_BOOTSTRAP_PASSWORD`).
+   (password via `--password` or `RISK_BOOTSTRAP_PASSWORD`). The first
+   login with it must change the password before any other functionality
+   is available — enforced server-side, not just in the UI.
 6. Put the TLS reverse proxy in front; set `COOKIE_SECURE=true` and
    `TRUST_PROXY_HEADERS=true` (proxy must overwrite `X-Forwarded-For`).
 7. Schedule `scripts/backup.sh`; run `scripts/restore-check.sh` once manually.
