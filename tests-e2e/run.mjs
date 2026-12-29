@@ -696,6 +696,31 @@ async function main() {
     await off.ctx.close();
   });
 
+  await screen('16-directory-scoping', async () => {
+    // Scoped area manager (branch A): directory API returns self + the
+    // in-scope officer only — the same source the assignment pickers use.
+    const { ctx, page } = await loginPage(browser, 'areamgr@rm.local', PW);
+    const data = await page.evaluate(async () => {
+      const r = await fetch('/api/users?limit=500');
+      const j = await r.json().catch(() => ({}));
+      return { status: r.status, emails: (j.users || []).map((u) => u.email) };
+    });
+    assert(data.status === 200, 'scoped mgr directory status ' + data.status);
+    assert(data.emails.includes('areamgr@rm.local'), 'scoped mgr sees self');
+    assert(data.emails.includes('officer-a@rm.local'), 'scoped mgr sees in-scope officer');
+    assert(!data.emails.includes('officer-b@rm.local'), 'out-of-scope officer hidden');
+    assert(!data.emails.includes('leader@rm.local'), 'national user hidden from scoped mgr');
+    assert(!data.emails.includes('dept@rm.local'), 'national dept hidden from scoped mgr');
+    const detailStatus = await page.evaluate(async (id) => (await fetch('/api/users/' + id)).status, seed.officerB.id);
+    assert(detailStatus === 404, 'out-of-scope detail must be 404, got ' + detailStatus);
+    await ctx.close();
+    // Officers remain blocked from the directory server-side.
+    const off = await loginPage(browser, 'officer-a@rm.local', PW);
+    const offStatus = await off.page.evaluate(async () => (await fetch('/api/users')).status);
+    assert(offStatus === 403, 'officer directory must be 403, got ' + offStatus);
+    await off.ctx.close();
+  });
+
   await browser.close();
   console.log(failures === 0 ? 'E2E RESULT: ALL SCREENS PASSED' : `E2E RESULT: ${failures} SCREEN(S) FAILED`);
   process.exit(failures === 0 ? 0 : 1);

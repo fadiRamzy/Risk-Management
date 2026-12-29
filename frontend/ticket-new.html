@@ -107,8 +107,8 @@
       fillOptions(document.getElementById('gov'), r.governorates || [], function (g) { return g.name_ar; });
     }).catch(function (e) { RM.showError(e); });
 
-    RM.api('/api/users?role=risk_officer').then(function (r1) {
-      return RM.api('/api/users?role=senior_risk_officer').then(function (r2) {
+    RM.api('/api/users?role=risk_officer&limit=500').then(function (r1) {
+      return RM.api('/api/users?role=senior_risk_officer&limit=500').then(function (r2) {
         fillOptions(document.getElementById('officer'), (r1.users || []).concat(r2.users || []), function (u) {
           return u.full_name + ' — ' + RM.roleLabel(u.role);
         });
@@ -119,7 +119,7 @@
     var chain = Promise.resolve();
     mgrRoles.forEach(function (role) {
       chain = chain.then(function () {
-        return RM.api('/api/users?role=' + role).then(function (r) {
+        return RM.api('/api/users?role=' + role + '&limit=500').then(function (r) {
           fillOptions(document.getElementById('manager'), r.users || [], function (u) {
             return u.full_name + ' — ' + RM.roleLabel(u.role);
           });

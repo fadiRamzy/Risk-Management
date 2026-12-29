@@ -84,6 +84,21 @@ pub fn management_can_view(is_national: bool, scopes: &[GeoScope], ticket: &Tick
     is_national || scopes.iter().any(|s| scope_matches(s, ticket))
 }
 
+/// Whether two geographic scopes describe intersecting areas. NULL region/
+/// branch are wildcards downward, so scopes overlap when they share a
+/// governorate and neither narrows region/branch to a different value.
+/// Mirrored by the EXISTS clause in `users.rs` directory SQL.
+pub fn scopes_overlap(a: &GeoScope, b: &GeoScope) -> bool {
+    a.governorate_id == b.governorate_id
+        && (a.region_id.is_none() || b.region_id.is_none() || a.region_id == b.region_id)
+        && (a.branch_id.is_none() || b.branch_id.is_none() || a.branch_id == b.branch_id)
+}
+
+/// Whether any scope in `a` overlaps any scope in `b`.
+pub fn scope_lists_overlap(a: &[GeoScope], b: &[GeoScope]) -> bool {
+    a.iter().any(|x| b.iter().any(|y| scopes_overlap(x, y)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +205,50 @@ mod tests {
                 branch_id: branch_a
             }
         ));
+    }
+
+    #[test]
+    fn scope_overlap_semantics() {
+        let (gov_a, gov_b, region_a, branch_a, branch_b) = ids();
+        let branch_scope = GeoScope {
+            governorate_id: gov_a,
+            region_id: Some(region_a),
+            branch_id: Some(branch_a),
+        };
+        let same = branch_scope;
+        let gov_wildcard = GeoScope {
+            governorate_id: gov_a,
+            region_id: None,
+            branch_id: None,
+        };
+        let other_branch = GeoScope {
+            region_id: Some(region_a),
+            branch_id: Some(branch_b),
+            ..branch_scope
+        };
+        let other_region = GeoScope {
+            governorate_id: gov_a,
+            region_id: Some(Uuid::from_u128(8)),
+            branch_id: None,
+        };
+        let other_gov = GeoScope {
+            governorate_id: gov_b,
+            ..branch_scope
+        };
+
+        assert!(scopes_overlap(&branch_scope, &same));
+        assert!(scopes_overlap(&branch_scope, &gov_wildcard));
+        assert!(scopes_overlap(&gov_wildcard, &branch_scope));
+        assert!(!scopes_overlap(&branch_scope, &other_branch));
+        assert!(!scopes_overlap(&branch_scope, &other_region));
+        assert!(!scopes_overlap(&branch_scope, &other_gov));
+        assert!(scope_lists_overlap(
+            &[other_branch, branch_scope],
+            &[gov_wildcard]
+        ));
+        assert!(!scope_lists_overlap(&[other_branch], &[branch_scope]));
+        assert!(!scope_lists_overlap(&[], &[branch_scope]));
+        assert!(!scope_lists_overlap(&[branch_scope], &[]));
     }
 
     #[test]
