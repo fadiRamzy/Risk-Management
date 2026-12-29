@@ -424,13 +424,36 @@ async function main() {
     const [reportPage] = await Promise.all([ctx.waitForEvent('page'), page.click('#openReporting')]);
     await reportPage.waitForLoadState('load');
     reportPage.setDefaultTimeout(20000);
-    for (let step = 1; step <= 8; step++) {
-      await reportPage.click(`.step-tab[data-step="${step}"]`);
-      await reportPage.waitForFunction(
-        (n) => document.getElementById('stepCounter') && document.getElementById('stepCounter').textContent.includes('الخطوة ' + n + ' من 8'),
-        step,
-      );
-    }
+    // Step tabs are display-only in the original wizard; traverse with Next,
+    // filling each step's required fields (validation mirrors the original).
+    const atStep = (n) => reportPage.waitForFunction(
+      (k) => document.getElementById('stepCounter') && document.getElementById('stepCounter').textContent.includes('الخطوة ' + k + ' من 8'),
+      n,
+    );
+    await reportPage.fill('#activity', 'تجارة تجزئة');
+    await reportPage.locator('#clientStatus .radio-btn').first().click();
+    await reportPage.fill('#opsEvalVal', 'نشاط قائم منذ سنوات');
+    await reportPage.click('#btnNext');
+    await atStep(2);
+    await reportPage.click('#btnNext');
+    await atStep(3);
+    await reportPage.click('#btnNext');
+    await atStep(4);
+    await reportPage.click('#btnNext');
+    await atStep(5);
+    await reportPage.fill('#obClient', '10000');
+    await reportPage.click('#btnNext');
+    await atStep(6);
+    await reportPage.fill('#investigationResult', 'تم الفحص والاستعلام');
+    await reportPage.click('#btnNext');
+    await atStep(7);
+    await reportPage.fill('#mainActivity', 'محل تجزئة');
+    await reportPage.fill('#businessLocation', 'شارع رئيسي — ملك');
+    await reportPage.fill('#fieldReport', 'تمت الزيارة والفحص الميداني');
+    await reportPage.click('#btnNext');
+    await atStep(8);
+    const nextLabel = await reportPage.innerText('#btnNext');
+    assert(nextLabel.includes('إنشاء التقرير'), 'step 8 next button offers report generation: ' + nextLabel);
     const plain = await reportPage.evaluate(() => window.buildPlainText());
     assert(typeof plain === 'string' && plain.includes('عميل الاختبار أ'), 'buildPlainText generates ticket client text');
     await shot(reportPage, '14-wizard-step8');
