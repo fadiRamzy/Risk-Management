@@ -1222,7 +1222,8 @@ async fn user_directory_scoping() {
     ] {
         assert!(!has(&emails, hidden), "scoped list hides {hidden}");
     }
-    let entry = r.json()["users"]
+    let body = r.json();
+    let entry = body["users"]
         .as_array()
         .expect("users")
         .iter()
@@ -1270,7 +1271,8 @@ async fn user_directory_scoping() {
     ] {
         assert!(has(&emails, want), "dept list contains {want}");
     }
-    let entry = r.json()["users"]
+    let body = r.json();
+    let entry = body["users"]
         .as_array()
         .expect("users")
         .iter()
@@ -1294,7 +1296,8 @@ async fn user_directory_scoping() {
         emails.contains(&dept_email),
         "national mgr sees national dept user"
     );
-    let entry = r.json()["users"]
+    let body = r.json();
+    let entry = body["users"]
         .as_array()
         .expect("users")
         .iter()

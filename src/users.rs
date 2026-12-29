@@ -162,7 +162,7 @@ fn push_directory_filters(
                  WHERE vs.user_id = ",
             )
             .push_bind(viewer.id)
-            .push(" AND ts.user_id = users.id)) ");
+            .push(" AND ts.user_id = users.id))) ");
     }
     if let Some(role) = role {
         builder
