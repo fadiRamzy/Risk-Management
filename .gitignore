@@ -4,6 +4,7 @@
 .env
 .env.staging
 .env.production
+.devcontainer/codespace.env
 staging/Caddyfile
 backups/
 # Node tooling (frontend is plain; any local installs stay out of git)
