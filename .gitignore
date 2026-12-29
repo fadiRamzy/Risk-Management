@@ -7,3 +7,6 @@ node_modules/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# CI diagnostics dumps (temporary debugging artifacts)
+ci-diagnostics/

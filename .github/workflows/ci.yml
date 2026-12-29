@@ -42,6 +42,21 @@ jobs:
           python3 -u scripts/ci-annotate.py /tmp/clippy.log || true
           exit $ec
 
+      - name: Publish diagnostics
+        if: always()
+        run: |
+          mkdir -p ci-diagnostics
+          if [ -f /tmp/clippy.log ]; then tail -n 600 /tmp/clippy.log > ci-diagnostics/clippy.txt; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f ci-diagnostics
+          git diff --cached --quiet && exit 0
+          git commit -m "ci: diagnostics dump [skip ci]"
+          for i in 1 2 3; do
+            git fetch origin "$GITHUB_REF_NAME" && git rebase "origin/$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
+            echo "push attempt $i failed; retrying"
+          done
+
   unit:
     name: Build + unit tests
     runs-on: ubuntu-latest
@@ -57,6 +72,21 @@ jobs:
           echo "::error::ci-diagnostic: unit log lines=$(wc -l < /tmp/unit.log)"
           python3 -u scripts/ci-annotate.py /tmp/unit.log || true
           exit $ec
+
+      - name: Publish diagnostics
+        if: always()
+        run: |
+          mkdir -p ci-diagnostics
+          if [ -f /tmp/unit.log ]; then tail -n 600 /tmp/unit.log > ci-diagnostics/unit.txt; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f ci-diagnostics
+          git diff --cached --quiet && exit 0
+          git commit -m "ci: diagnostics dump [skip ci]"
+          for i in 1 2 3; do
+            git fetch origin "$GITHUB_REF_NAME" && git rebase "origin/$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
+            echo "push attempt $i failed; retrying"
+          done
       - name: Upload Cargo.lock
         uses: actions/upload-artifact@v4
         with:
@@ -97,6 +127,21 @@ jobs:
           echo "::error::ci-diagnostic: integration log lines=$(wc -l < /tmp/integration.log)"
           python3 -u scripts/ci-annotate.py /tmp/integration.log || true
           exit $ec
+
+      - name: Publish diagnostics
+        if: always()
+        run: |
+          mkdir -p ci-diagnostics
+          if [ -f /tmp/integration.log ]; then tail -n 600 /tmp/integration.log > ci-diagnostics/integration.txt; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f ci-diagnostics
+          git diff --cached --quiet && exit 0
+          git commit -m "ci: diagnostics dump [skip ci]"
+          for i in 1 2 3; do
+            git fetch origin "$GITHUB_REF_NAME" && git rebase "origin/$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
+            echo "push attempt $i failed; retrying"
+          done
 
   frontend:
     name: Frontend JS syntax
@@ -180,3 +225,13 @@ jobs:
             git fetch origin "$GITHUB_REF_NAME" && git rebase "origin/$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
             echo "push attempt $i failed; retrying"
           done
+
+  diag-probe:
+    name: DIAG PROBE (annotation test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "plain probe line"
+          echo "::error file=src/lib.rs,line=1,col=1::probe-marker-6789 annotation test"
+          echo "::warning::probe-warning-6789"
