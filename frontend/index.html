@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1C5EA8">
+<title>التذاكر — نظام إدارة المخاطر</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <div class="brand">
+    <span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+    <div><div class="brand-title">نظام إدارة المخاطر</div><div class="brand-sub">منصة مركزية — جميع المحافظات والفروع</div></div>
+  </div>
+  <nav class="main-nav">
+    <a href="/index.html" id="navHome" class="active">التذاكر واللوحة</a>
+    <a href="/ticket-new.html" id="navNewTicket" class="hidden">إنشاء تذكرة</a>
+    <a href="/geo.html" id="navGeo" class="hidden">الهيكل الجغرافي</a>
+    <a href="/users.html" id="navUsers" class="hidden">المستخدمون</a>
+  </nav>
+  <div class="user-box"><span id="headerUserName"></span><button class="btn btn-ghost btn-sm" id="logoutBtn" type="button">تسجيل الخروج</button></div>
+</div></header>
+
+<div class="container">
+  <div id="apiNotice"></div>
+  <h1 class="page-title" id="pageTitle">تذاكر الزيارات</h1>
+  <p class="page-sub" id="pageSub">جميع التذاكر الظاهرة لك وفق صلاحياتك — تُحفظ مركزياً وتتزامن فوراً بين المدير والموظف.</p>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="card">
+    <div class="card-head">بحث وتصفية</div>
+    <div class="card-body">
+      <div class="filters">
+        <div class="form-group grow"><label class="flabel">بحث (عميل / كود التذكرة)</label><input type="search" id="fSearch" placeholder="اسم العميل أو RM-2026-…"></div>
+        <div class="form-group"><label class="flabel">الحالة</label>
+          <select id="fStatus">
+            <option value="">الكل</option>
+            <option value="new">جديدة</option>
+            <option value="scheduled">مجدولة</option>
+            <option value="awaiting_reschedule">بانتظار موعد جديد</option>
+            <option value="en_route">في الطريق</option>
+            <option value="visit_in_progress">الزيارة جارية</option>
+            <option value="visit_completed">بانتظار التقرير</option>
+            <option value="report_submitted">بانتظار المراجعة</option>
+            <option value="correction_requested">مطلوب تصحيح</option>
+            <option value="closed">مغلقة</option>
+            <option value="cancelled">ملغاة</option>
+          </select>
+        </div>
+        <div class="form-group"><label class="flabel">المحافظة</label><select id="fGov"><option value="">الكل</option></select></div>
+        <div class="form-group"><label class="flabel">الفرع</label><select id="fBranch"><option value="">الكل</option></select></div>
+        <div class="form-group hidden" id="fOfficerGroup"><label class="flabel">الموظف المسؤول</label><select id="fOfficer"><option value="">الكل</option></select></div>
+        <div class="form-group"><label class="flabel">من تاريخ</label><input type="date" id="fFrom"></div>
+        <div class="form-group"><label class="flabel">إلى تاريخ</label><input type="date" id="fTo"></div>
+        <button class="btn btn-primary" id="applyFilters" type="button">عرض التذاكر</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">قائمة التذاكر <span class="badge" id="countBadge" style="margin-inline-start:auto"></span></div>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr>
+          <th>كود التذكرة</th><th>العميل</th><th>المحافظة / الفرع</th><th>الموظف المسؤول</th>
+          <th>تاريخ الزيارة المجدول</th><th>الحالة</th><th>أُنشئت</th><th></th>
+        </tr></thead>
+        <tbody id="ticketsBody"><tr><td colspan="8" style="text-align:center;color:var(--muted)">جارٍ التحميل…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+  <div style="text-align:center">
+    <button class="btn btn-ghost hidden" id="loadMore" type="button">تحميل المزيد</button>
+  </div>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+  var state = { offset: 0, limit: 50, done: false, me: null };
+
+  function buildQuery() {
+    var p = new URLSearchParams();
+    p.set('limit', state.limit);
+    p.set('offset', state.offset);
+    var v;
+    if ((v = document.getElementById('fSearch').value.trim())) p.set('search', v);
+    if ((v = document.getElementById('fStatus').value)) p.set('status', v);
+    if ((v = document.getElementById('fGov').value)) p.set('governorate_id', v);
+    if ((v = document.getElementById('fBranch').value)) p.set('branch_id', v);
+    if (state.me && state.me.is_management && (v = document.getElementById('fOfficer').value)) p.set('assigned_officer_id', v);
+    if ((v = document.getElementById('fFrom').value)) p.set('date_from', v);
+    if ((v = document.getElementById('fTo').value)) p.set('date_to', v);
+    return p.toString();
+  }
+
+  function renderStats(tickets) {
+    var counts = { total: tickets.length, scheduled: 0, pending: 0, review: 0 };
+    tickets.forEach(function (t) {
+      if (t.status === 'scheduled') counts.scheduled++;
+      if (t.status === 'new' || t.status === 'awaiting_reschedule') counts.pending++;
+      if (t.status === 'report_submitted' || t.status === 'correction_requested') counts.review++;
+    });
+    document.getElementById('stats').innerHTML =
+      '<div class="stat"><div class="num">' + counts.total + '</div><div class="lbl">تذاكر معروضة هنا</div></div>' +
+      '<div class="stat"><div class="num">' + counts.scheduled + '</div><div class="lbl">مجدولة والعميل متاح</div></div>' +
+      '<div class="stat"><div class="num">' + counts.pending + '</div><div class="lbl">بانتظار إجراء</div></div>' +
+      '<div class="stat"><div class="num">' + counts.review + '</div><div class="lbl">تقرير / تصحيح بانتظار المراجعة</div></div>';
+  }
+
+  function loadTickets(reset) {
+    if (reset) { state.offset = 0; state.done = false; document.getElementById('ticketsBody').innerHTML = ''; }
+    if (state.done) return;
+    RM.api('/api/tickets?' + buildQuery()).then(function (res) {
+      var tickets = res.tickets || [];
+      var body = document.getElementById('ticketsBody');
+      if (reset && tickets.length === 0) {
+        body.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--muted)">لا توجد تذاكر مطابقة</td></tr>';
+      }
+      tickets.forEach(function (t) {
+        var tr = document.createElement('tr');
+        tr.className = 'clickable';
+        tr.innerHTML =
+          '<td dir="ltr" style="text-align:right;font-weight:700;color:var(--primary)">' + RM.esc(t.public_code) + '</td>' +
+          '<td>' + RM.esc(t.customer_name) + '</td>' +
+          '<td>' + RM.esc(t.governorate_name) + ' — ' + RM.esc(t.branch_name) + '</td>' +
+          '<td>' + RM.esc(t.assigned_officer_name) + '</td>' +
+          '<td>' + RM.fmtDate(t.scheduled_visit_date) + '</td>' +
+          '<td>' + RM.statusBadge(t.status) + '</td>' +
+          '<td>' + RM.fmtDateTime(t.created_at) + '</td>' +
+          '<td><a class="btn btn-ghost btn-sm" href="/ticket.html?id=' + encodeURIComponent(t.public_code) + '">فتح</a></td>';
+        tr.addEventListener('click', function (e) {
+          if (e.target.tagName !== 'A') location.href = '/ticket.html?id=' + encodeURIComponent(t.public_code);
+        });
+        body.appendChild(tr);
+      });
+      state.offset += tickets.length;
+      state.done = tickets.length < state.limit;
+      document.getElementById('loadMore').classList.toggle('hidden', state.done);
+      document.getElementById('countBadge').textContent = state.offset + ' تذكرة';
+      renderStats(tickets);
+    }).catch(function (e) { RM.showError(e); });
+  }
+
+  function fillSelect(id, items, valueKey, labelFn) {
+    var sel = document.getElementById(id);
+    items.forEach(function (it) {
+      var opt = document.createElement('option');
+      opt.value = it[valueKey];
+      opt.textContent = labelFn(it);
+      sel.appendChild(opt);
+    });
+  }
+
+  function loadBranches() {
+    var gov = document.getElementById('fGov').value;
+    var sel = document.getElementById('fBranch');
+    sel.innerHTML = '<option value="">الكل</option>';
+    var url = '/api/branches' + (gov ? '?governorate_id=' + encodeURIComponent(gov) : '');
+    RM.api(url).then(function (res) {
+      fillSelect('fBranch', res.branches || [], 'id', function (b) { return b.name_ar; });
+    }).catch(function () {});
+  }
+
+  RM.requireSession().then(function (me) {
+    state.me = me;
+    if (me.is_officer) {
+      document.getElementById('pageTitle').textContent = 'تذاكري المُسندة إليّ';
+      document.getElementById('pageSub').textContent = 'تظهر هنا التذاكر المُسندة إليك فقط — وفق صلاحياتك على الخادم.';
+    }
+    if (me.is_management) {
+      document.getElementById('fOfficerGroup').classList.remove('hidden');
+      RM.api('/api/users?role=risk_officer').then(function (r1) {
+        return RM.api('/api/users?role=senior_risk_officer').then(function (r2) {
+          var all = (r1.users || []).concat(r2.users || []);
+          fillSelect('fOfficer', all, 'id', function (u) { return u.full_name + ' — ' + RM.roleLabel(u.role); });
+        });
+      }).catch(function () {});
+    }
+    RM.api('/api/governorates').then(function (res) {
+      fillSelect('fGov', res.governorates || [], 'id', function (g) { return g.name_ar; });
+      loadBranches();
+    }).catch(function () { loadBranches(); });
+    loadTickets(true);
+  }).catch(function () {});
+
+  document.getElementById('applyFilters').addEventListener('click', function () { loadTickets(true); });
+  document.getElementById('fGov').addEventListener('change', loadBranches);
+  document.getElementById('loadMore').addEventListener('click', function () { loadTickets(false); });
+  document.getElementById('fSearch').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') loadTickets(true);
+  });
+</script>
+</body>
+</html>

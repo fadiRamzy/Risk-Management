@@ -1,0 +1,31 @@
+-- Reference data only: Egypt's 27 governorates (no regions/branches/users seeded —
+-- company structure is created by management through the API).
+INSERT INTO governorates (name_ar, name_en, code) VALUES
+    ('القاهرة',        'Cairo',             'CAI'),
+    ('الجيزة',         'Giza',              'GIZ'),
+    ('الإسكندرية',     'Alexandria',        'ALX'),
+    ('الدقهلية',       'Dakahlia',          'DAH'),
+    ('البحر الأحمر',   'Red Sea',           'BA'),
+    ('البحيرة',        'Beheira',           'BEH'),
+    ('الفيوم',         'Faiyum',            'FYM'),
+    ('الغربية',        'Gharbia',           'GHA'),
+    ('الإسماعيلية',    'Ismailia',          'ISM'),
+    ('المنوفية',       'Monufia',           'MON'),
+    ('المنيا',         'Minya',             'MIN'),
+    ('القليوبية',      'Qalyubia',          'QAL'),
+    ('الوادي الجديد',  'New Valley',        'WAD'),
+    ('شمال سيناء',     'North Sinai',       'NSIN'),
+    ('جنوب سيناء',     'South Sinai',       'SSIN'),
+    ('بورسعيد',        'Port Said',         'PTS'),
+    ('السويس',         'Suez',              'SUZ'),
+    ('الأقصر',         'Luxor',             'LUX'),
+    ('أسيوط',          'Assiut',            'AST'),
+    ('سوهاج',          'Sohag',             'SOH'),
+    ('بني سويف',       'Beni Suef',         'BSU'),
+    ('قنا',            'Qena',              'QEN'),
+    ('أسوان',          'Aswan',             'ASW'),
+    ('الشرقية',        'Sharqia',           'SHA'),
+    ('دمياط',          'Damietta',          'DAM'),
+    ('كفر الشيخ',      'Kafr El Sheikh',    'KFS'),
+    ('مطروح',          'Matruh',            'MAT')
+ON CONFLICT (code) DO NOTHING;

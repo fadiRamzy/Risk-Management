@@ -1,0 +1,9 @@
+{
+  "name": "risk-management-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser acceptance tests (Playwright) against the real backend. Run in CI only; see .github/workflows/ci.yml.",
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}

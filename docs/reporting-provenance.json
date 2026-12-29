@@ -1,0 +1,81 @@
+{
+  "source_repo": "https://github.com/fadiRamzy/cash.git",
+  "source_commit": "636845c04824fd4b19697c667a9570eeb9824011",
+  "files": {
+    "index.html": {
+      "sha256_original": "22f835e9f377e42b0084f5f97e4689554b2999643fc9f9ccb1c610ffd8e9090b",
+      "bytes": 92809,
+      "sha256_vendored": "3a49b8cf54385430affd09ea87ef8088c76d3da9bbe8a52e854fadb3c8bfb48c"
+    },
+    "iscore/assets/css/styles.css": {
+      "sha256_original": "4b0f87f9eac7204e1ea9a489f44ebbd957c38806a97b7acf6fe30e1dd5f891dc",
+      "bytes": 16243,
+      "sha256_vendored": "4b0f87f9eac7204e1ea9a489f44ebbd957c38806a97b7acf6fe30e1dd5f891dc"
+    },
+    "iscore/assets/icons/icon-192.png": {
+      "sha256_original": "c7ddeedbfc642bf578b93638126d0d55105e94df07b57f8677ed5c46a544e65d",
+      "bytes": 3532,
+      "sha256_vendored": "c7ddeedbfc642bf578b93638126d0d55105e94df07b57f8677ed5c46a544e65d"
+    },
+    "iscore/assets/icons/icon-512.png": {
+      "sha256_original": "95485f12918ba2e65a4d64837ab9368ac2e4d3ffd97c28661250c26abb9a08ad",
+      "bytes": 10259,
+      "sha256_vendored": "95485f12918ba2e65a4d64837ab9368ac2e4d3ffd97c28661250c26abb9a08ad"
+    },
+    "iscore/assets/js/app.js": {
+      "sha256_original": "edf578925803f0828e2beee5a8cb3f2e44852aec84d57385d9faad8274915d42",
+      "bytes": 16845,
+      "sha256_vendored": "edf578925803f0828e2beee5a8cb3f2e44852aec84d57385d9faad8274915d42"
+    },
+    "iscore/assets/js/history-db.js": {
+      "sha256_original": "346a41c8ae35c8cc7c5b1522644cb2a2d0cc82163a1a23732943c88230a1b472",
+      "bytes": 4342,
+      "sha256_vendored": "346a41c8ae35c8cc7c5b1522644cb2a2d0cc82163a1a23732943c88230a1b472"
+    },
+    "iscore/assets/js/iscore-parser.js": {
+      "sha256_original": "61a199523979f4191eded814cfe934049ea8f987c7702b4124f257132375b795",
+      "bytes": 29309,
+      "sha256_vendored": "61a199523979f4191eded814cfe934049ea8f987c7702b4124f257132375b795"
+    },
+    "iscore/assets/vendor/pdfjs/pdf.min.js": {
+      "sha256_original": "978fd1b2d134a98e98966186a97777bebf87d8e770dadab1ece3687e21a5aa6c",
+      "bytes": 377116,
+      "sha256_vendored": "978fd1b2d134a98e98966186a97777bebf87d8e770dadab1ece3687e21a5aa6c"
+    },
+    "iscore/assets/vendor/pdfjs/pdf.worker.min.js": {
+      "sha256_original": "38cde5311957b86bc3669f93e7d2566de333a90055ed6635bef60d9bf00e96f2",
+      "bytes": 1133660,
+      "sha256_vendored": "38cde5311957b86bc3669f93e7d2566de333a90055ed6635bef60d9bf00e96f2"
+    },
+    "iscore/data/codes.json": {
+      "sha256_original": "cbb2070265d40f59b13a5dc7b4c3b8685bffe8a153a7b9b8e85514f58eec584c",
+      "bytes": 204830,
+      "sha256_vendored": "cbb2070265d40f59b13a5dc7b4c3b8685bffe8a153a7b9b8e85514f58eec584c"
+    },
+    "iscore/data/rating.json": {
+      "sha256_original": "1a3f9a1f836f6a522e15cda0cdb2d6df0a76efb34d688d0d06ba4de827ab98ce",
+      "bytes": 670,
+      "sha256_vendored": "1a3f9a1f836f6a522e15cda0cdb2d6df0a76efb34d688d0d06ba4de827ab98ce"
+    },
+    "iscore/index.html": {
+      "sha256_original": "6484b730c7fc47c0d67ccc5eb2ba773cf34a5d221d912e9a47e33ff9929755d0",
+      "bytes": 5819,
+      "sha256_vendored": "d5a93a1f2631f6f094a43dc0e641347df439c97529a6e21d83ea21d1d457a915"
+    },
+    "iscore/manifest.json": {
+      "sha256_original": "937072927a3d373a9fcf76391518e20fdb1fc1fabef0f6d85a2db8578bed1dbe",
+      "bytes": 1027,
+      "sha256_vendored": "937072927a3d373a9fcf76391518e20fdb1fc1fabef0f6d85a2db8578bed1dbe"
+    },
+    "iscore/service-worker.js": {
+      "sha256_original": "5b213976bd42b6975d2020f999b13669cac7fb86516f08946f7cbc67009ceb03",
+      "bytes": 1843,
+      "sha256_vendored": "5b213976bd42b6975d2020f999b13669cac7fb86516f08946f7cbc67009ceb03"
+    },
+    "iscore/tools/extractor.html": {
+      "sha256_original": "bcca8eb43955c25e5984c64c4b32cefcc6950173ab115bca7a3f8415a60d0844",
+      "bytes": 31526,
+      "sha256_vendored": "1ef5a8022023bbdad10e4699213c3f63464e8b77561a378870f6d131d0270a09"
+    }
+  }
+}

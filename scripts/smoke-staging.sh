@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Post-deploy smoke test for a STAGING deployment (synthetic data only).
+# Verifies: health, login page, reporting wizard page, synthetic officer
+# login, session identity, and ticket listing. Prints SMOKE-PASS/FAIL.
+#
+# Env:
+#   STAGING_BASE_URL        default http://127.0.0.1:8080
+#   STAGING_OFFICER_EMAIL   default officer-staging@rm.local (from seed-staging.py)
+#   STAGING_OFFICER_PASSWORD default staging-officer-123 (synthetic!)
+set -uo pipefail
+
+BASE="${STAGING_BASE_URL:-http://127.0.0.1:8080}"
+OFFICER_EMAIL="${STAGING_OFFICER_EMAIL:-officer-staging@rm.local}"
+OFFICER_PASSWORD="${STAGING_OFFICER_PASSWORD:-staging-officer-123}"
+JAR="$(mktemp)"
+trap 'rm -f "$JAR"' EXIT
+
+failures=0
+check() { # name, condition-result(0/1)
+    if [ "$2" -eq 0 ]; then
+        echo "PASS: $1"
+    else
+        echo "FAIL: $1"
+        failures=$((failures + 1))
+    fi
+}
+
+code_of() { # url [extra curl args...]
+    local url="$1"; shift
+    curl -s -o /dev/null -w '%{http_code}' "$@" "$url"
+}
+
+# 1. Health endpoint reports a reachable database.
+body="$(curl -s "$BASE/api/health")"
+printf '%s' "$body" | grep -q '"status":"ok"'; check "GET /api/health -> ok ($body)" $?
+
+# 2. Platform login page and vendored reporting wizard are served.
+[ "$(code_of "$BASE/login.html")" = "200" ]; check "GET /login.html 200" $?
+[ "$(code_of "$BASE/reporting/index.html")" = "200" ]; check "GET /reporting/index.html 200" $?
+
+# 3. Synthetic officer can log in (cookie session issued).
+login_code="$(curl -s -o /dev/null -w '%{http_code}' -c "$JAR" \
+    -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$OFFICER_EMAIL\",\"password\":\"$OFFICER_PASSWORD\"}" \
+    "$BASE/api/auth/login")"
+[ "$login_code" = "200" ]; check "POST /api/auth/login (officer) 200" $?
+
+# 4. Session identity resolves to the officer.
+me="$(curl -s -b "$JAR" "$BASE/api/auth/me")"
+printf '%s' "$me" | grep -q "$OFFICER_EMAIL"; check "GET /api/auth/me contains officer email" $?
+
+# 5. Ticket listing works with the session cookie.
+[ "$(code_of "$BASE/api/tickets" -b "$JAR")" = "200" ]; check "GET /api/tickets 200 (session)" $?
+
+if [ "$failures" -eq 0 ]; then
+    echo "SMOKE-PASS base=$BASE"
+else
+    echo "SMOKE-FAIL failures=$failures base=$BASE"
+fi
+exit "$failures"

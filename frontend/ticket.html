@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1C5EA8">
+<title>تفاصيل التذكرة — نظام إدارة المخاطر</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <div class="brand">
+    <span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+    <div><div class="brand-title">نظام إدارة المخاطر</div><div class="brand-sub">منصة مركزية — جميع المحافظات والفروع</div></div>
+  </div>
+  <nav class="main-nav">
+    <a href="/index.html" id="navHome">التذاكر واللوحة</a>
+    <a href="/ticket-new.html" id="navNewTicket" class="hidden">إنشاء تذكرة</a>
+    <a href="/geo.html" id="navGeo" class="hidden">الهيكل الجغرافي</a>
+    <a href="/users.html" id="navUsers" class="hidden">المستخدمون</a>
+  </nav>
+  <div class="user-box"><span id="headerUserName"></span><button class="btn btn-ghost btn-sm" id="logoutBtn" type="button">تسجيل الخروج</button></div>
+</div></header>
+
+<div class="container">
+  <div id="apiNotice"></div>
+  <div id="actionNotice"></div>
+  <div id="content" class="hidden">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      <h1 class="page-title" style="margin:0">تذكرة <span id="tCode" dir="ltr"></span></h1>
+      <span id="tStatus"></span>
+      <a class="btn btn-ghost btn-sm" href="/index.html">عودة للقائمة</a>
+    </div>
+
+    <div class="card">
+      <div class="card-head">بيانات التذكرة</div>
+      <div class="card-body"><div class="kv" id="tKv"></div></div>
+    </div>
+
+    <!-- Officer execution panel -->
+    <div class="card hidden" id="officerPanel">
+      <div class="card-head">إجراءات الموظف المسؤول</div>
+      <div class="card-body">
+        <div class="alert alert-info">
+          أكمل الاعتماد الإداري المطلوب <b>خارج المنصة</b> ثم سجّل نتيجته هنا يدوياً، وبعدها سجّل تأكيد توفر العميل.
+          تُفتح وحدة التقارير الأصلية (نظام كاش) من هذه التذكرة، ويُنسخ التقرير منها ويرسل يدوياً لمجموعة تيليجرام كالمعتاد.
+        </div>
+        <div class="actions-row" style="margin:0 0 18px">
+          <a class="btn btn-primary" id="openReporting" href="#" target="_blank" rel="noopener">فتح وحدة تقارير الزيارة الميدانية</a>
+        </div>
+
+        <form id="adminApprovalForm">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">نتيجة الاعتماد الإداري (تم خارج المنصة)</label>
+              <select id="aaStatus"><option value="approved">تم الاعتماد</option><option value="rejected">لم يتم الاعتماد</option></select></div>
+            <div class="form-group"><label class="flabel">ملاحظة (اختياري)</label><input type="text" id="aaNote" placeholder="مثال: تم الاعتماد من الإدارة المختصة"></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-primary" type="submit">تسجيل الاعتماد الإداري</button></div>
+        </form>
+
+        <form id="availabilityForm" style="margin-top:22px">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">تأكيد توفر العميل للزيارة</label>
+              <select id="avStatus"><option value="available">العميل متاح</option><option value="unavailable">العميل غير متاح</option></select></div>
+            <div class="form-group"><label class="flabel">ملاحظة (اختياري)</label><input type="text" id="avNote" placeholder="مثال: أكد الحضور في الموعد"></div>
+          </div>
+          <p id="avHint" class="hidden" style="color:var(--warning);font-size:12.5px;margin-top:8px">سجّل نتيجة الاعتماد الإداري أولاً قبل تأكيد توفر العميل.</p>
+          <div class="actions-row"><button class="btn btn-primary" type="submit" id="avSubmit">تسجيل توفر العميل</button></div>
+        </form>
+
+        <div class="actions-row" id="visitButtons" style="margin-top:22px"></div>
+
+        <form id="noteForm" style="margin-top:22px">
+          <div class="form-grid">
+            <div class="form-group form-full"><label class="flabel">ملاحظة / تقدم الزيارة</label><textarea id="noteText" rows="3" required placeholder="اكتب ملاحظة ستظهر في سجل نشاط التذكرة"></textarea></div>
+            <div class="form-group form-full"><label class="flabel">تعليق الاستعلام الائتماني (اختياري — يحدّث حقل التذكرة)</label><textarea id="creditComment" rows="2"></textarea></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-ghost" type="submit">إضافة الملاحظة</button></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Management panel -->
+    <div class="card hidden" id="mgmtPanel">
+      <div class="card-head">إجراءات الإدارة</div>
+      <div class="card-body">
+        <form id="assignForm">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">الموظف المسؤول (إعادة تعيين)</label><select id="asOfficer"></select></div>
+            <div class="form-group"><label class="flabel">المدير المسؤول</label><select id="asManager"></select></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-primary" type="submit">حفظ التعيين</button></div>
+        </form>
+
+        <form id="rescheduleForm" class="hidden" style="margin-top:24px">
+          <div class="alert alert-info">عند إعادة الجدولة يُحتفظ بجميع المواعيد السابقة وأسبابها، ويُطلب من الموظف إعادة تأكيد توفر العميل للموعد الجديد.</div>
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">تاريخ الزيارة الجديد</label><input type="date" id="rsDate" required></div>
+            <div class="form-group"><label class="flabel">سبب إعادة الجدولة</label><input type="text" id="rsReason" placeholder="مثال: العميل غير متاح في الموعد السابق"></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-primary" type="submit">حفظ الموعد الجديد</button></div>
+        </form>
+
+        <form id="correctionForm" class="hidden" style="margin-top:24px">
+          <div class="form-grid">
+            <div class="form-group form-full"><label class="flabel">طلب تصحيح — تعليق للإدارة</label><textarea id="corrComment" rows="3" required placeholder="اكتب ما يجب تصحيحه في التقرير"></textarea></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-ghost" type="submit">طلب تصحيح من الموظف</button></div>
+        </form>
+
+        <form id="finalForm" class="hidden" style="margin-top:24px">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">مبلغ التقييم النهائي (جنيه)</label><input type="text" id="fdAmount" dir="ltr" style="text-align:left" placeholder="مثال: 150000"></div>
+            <div class="form-group"><label class="flabel">القرار النهائي</label><input type="text" id="fdDecision" required placeholder="مثال: موافقة بالمبلغ المذكور / رفض — السبب…"></div>
+            <div class="form-group form-full"><label class="flabel">تعليق المراجعة (اختياري)</label><textarea id="fdComment" rows="3"></textarea></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-primary" type="submit">تسجيل القرار النهائي وإغلاق التذكرة</button></div>
+        </form>
+
+        <form id="cancelForm" style="margin-top:24px">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">سبب الإلغاء (اختياري)</label><input type="text" id="cxReason"></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-danger" type="submit">إلغاء التذكرة</button></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Latest report -->
+    <div class="card hidden" id="reportPanel">
+      <div class="card-head">آخر تقرير مُرسل <span class="badge" id="reportVersion" style="margin-inline-start:8px"></span></div>
+      <div class="card-body">
+        <pre class="report" id="reportText"></pre>
+        <p id="reportMeta" style="color:var(--muted);font-size:12.5px;margin-top:10px"></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">جدول المواعيد</div>
+      <div class="table-wrap"><table class="grid">
+        <thead><tr><th>التاريخ المجدول</th><th>السبب</th><th>حدّده</th><th>وقت التسجيل</th></tr></thead>
+        <tbody id="schedulesBody"></tbody>
+      </table></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">سجل النشاط</div>
+      <div class="card-body"><div class="timeline" id="activitiesBody"></div></div>
+    </div>
+  </div>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+  var ticketParam = new URLSearchParams(location.search).get('id') || '';
+  var current = null;
+
+  function kvItem(k, v) {
+    return '<div><div class="k">' + RM.esc(k) + '</div><div class="v">' + (v === '' || v === null || v === undefined ? '—' : v) + '</div></div>';
+  }
+
+  function showActionOk(msg) {
+    document.getElementById('actionNotice').innerHTML = '<div class="alert alert-ok">' + RM.esc(msg) + ' — تم الحفظ مركزياً وهو ظاهر الآن للطرف الآخر.</div>';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function render(detail) {
+    var t = detail.ticket;
+    current = detail;
+    document.getElementById('content').classList.remove('hidden');
+    document.getElementById('tCode').textContent = t.public_code;
+    document.getElementById('tStatus').innerHTML = RM.statusBadge(t.status);
+    document.title = 'تذكرة ' + t.public_code + ' — نظام إدارة المخاطر';
+
+    var g = t.guarantor_details || {};
+    document.getElementById('tKv').innerHTML = [
+      kvItem('اسم العميل', RM.esc(t.customer_name)),
+      kvItem('هاتف العميل', RM.esc(t.customer_phone || '—')),
+      kvItem('المحافظة', RM.esc(t.governorate_name)),
+      kvItem('المنطقة', RM.esc(t.region_name || '—')),
+      kvItem('الفرع', RM.esc(t.branch_name)),
+      kvItem('نوع التمويل', RM.esc(t.financing_type || '—')),
+      kvItem('رقم الطلب', RM.esc(t.application_no || '—')),
+      kvItem('مبلغ الطلب', RM.esc(t.application_amount ? RM.fmtMoney(t.application_amount) : '—')),
+      kvItem('الغرض من التمويل', RM.esc(t.finance_purpose || '—')),
+      kvItem('الضامن (ملخص التذكرة)', g.name ? RM.esc(g.name + (g.relation ? ' — ' + g.relation : '')) : '—'),
+      kvItem('الموظف المسؤول', RM.esc(t.assigned_officer_name)),
+      kvItem('المدير المسؤول', RM.esc(t.responsible_manager_name)),
+      kvItem('تاريخ الزيارة المجدول', RM.fmtDate(t.scheduled_visit_date)),
+      kvItem('الاعتماد الإداري', RM.esc(t.admin_approval_status === 'approved' ? 'تم الاعتماد' : t.admin_approval_status === 'rejected' ? 'لم يتم الاعتماد' : 'لم يُسجّل بعد') + (t.admin_approval_note ? '<br><span style="color:var(--muted);font-weight:400">' + RM.esc(t.admin_approval_note) + '</span>' : '')),
+      kvItem('توفر العميل', RM.esc(t.availability_status === 'available' ? 'متاح' : t.availability_status === 'unavailable' ? 'غير متاح' : 'غير مؤكد') + (t.availability_note ? '<br><span style="color:var(--muted);font-weight:400">' + RM.esc(t.availability_note) + '</span>' : '')),
+      kvItem('بدء التحرك', RM.fmtDateTime(t.movement_started_at)),
+      kvItem('بدء الزيارة', RM.fmtDateTime(t.visit_started_at)),
+      kvItem('إنهاء الزيارة', RM.fmtDateTime(t.visit_completed_at)),
+      kvItem('تعليق الاستعلام الائتماني', RM.esc(t.credit_report_comment || '—')),
+      kvItem('تعليق المراجعة', RM.esc(t.review_comment || '—')),
+      kvItem('طلب التصحيح', RM.esc(t.correction_comment || '—')),
+      kvItem('القرار النهائي', t.final_decision ? '<b>' + RM.esc(t.final_decision) + '</b>' + (t.final_evaluation_amount ? '<br>المبلغ: ' + RM.esc(RM.fmtMoney(t.final_evaluation_amount)) : '') : '—'),
+      kvItem('أُنشئت في', RM.fmtDateTime(t.created_at)),
+    ].join('');
+
+    var perms = detail.permissions || {};
+    var isOfficerPanel = !!perms.is_assigned_officer;
+    document.getElementById('officerPanel').classList.toggle('hidden', !isOfficerPanel);
+    document.getElementById('mgmtPanel').classList.toggle('hidden', !perms.can_manage);
+    if (isOfficerPanel) {
+      document.getElementById('openReporting').href = '/reporting/?ticket=' + encodeURIComponent(t.public_code);
+      var canAct = !!perms.can_record_officer_actions;
+      ['adminApprovalForm', 'availabilityForm', 'noteForm', 'visitButtons'].forEach(function (id) {
+        document.getElementById(id).classList.toggle('hidden', !canAct);
+      });
+      var approved = t.admin_approval_status === 'approved';
+      document.getElementById('avHint').classList.toggle('hidden', approved);
+      document.getElementById('avSubmit').disabled = !approved;
+      document.getElementById('creditComment').value = t.credit_report_comment || '';
+      var vb = document.getElementById('visitButtons');
+      vb.innerHTML = '';
+      function visitBtn(label, path) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn-primary'; b.textContent = label;
+        b.addEventListener('click', function () {
+          b.disabled = true;
+          RM.postJson('/api/tickets/' + encodeURIComponent(t.public_code) + path, {}).then(function () {
+            showActionOk('تم تسجيل: ' + label);
+            loadDetail();
+          }).catch(function (e) { b.disabled = false; RM.showError(e); });
+        });
+        vb.appendChild(b);
+      }
+      if (t.status === 'scheduled') visitBtn('بدء التحرك للزيارة', '/movement/start');
+      if (t.status === 'scheduled' || t.status === 'en_route') visitBtn('بدء الزيارة الميدانية', '/visit/start');
+      if (t.status === 'en_route' || t.status === 'visit_in_progress') visitBtn('إنهاء الزيارة', '/visit/complete');
+    }
+    if (perms.can_manage) {
+      document.getElementById('rescheduleForm').classList.toggle('hidden', !perms.can_reschedule);
+      document.getElementById('correctionForm').classList.toggle('hidden', t.status !== 'report_submitted');
+      document.getElementById('finalForm').classList.toggle('hidden', !perms.can_review);
+      document.getElementById('cancelForm').classList.toggle('hidden', t.status === 'closed' || t.status === 'cancelled');
+      populatePeople(t);
+    }
+
+    var sb = document.getElementById('schedulesBody');
+    sb.innerHTML = (detail.schedules || []).length ? '' : '<tr><td colspan="4" style="text-align:center;color:var(--muted)">لا توجد مواعيد مسجلة</td></tr>';
+    (detail.schedules || []).forEach(function (s) {
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + RM.fmtDate(s.scheduled_date) + '</td><td>' + RM.esc(s.reason || '—') + '</td><td>' + RM.esc(s.set_by_name) + '</td><td>' + RM.fmtDateTime(s.created_at) + '</td>';
+      sb.appendChild(tr);
+    });
+
+    var ab = document.getElementById('activitiesBody');
+    ab.innerHTML = (detail.activities || []).length ? '' : '<p style="color:var(--muted)">لا يوجد نشاط بعد</p>';
+    (detail.activities || []).forEach(function (a) {
+      var div = document.createElement('div');
+      div.className = 'ev';
+      var details = '';
+      try {
+        var d = typeof a.details === 'string' ? JSON.parse(a.details) : a.details;
+        if (d && Object.keys(d).length) details = '<div style="color:var(--muted);font-size:12px;margin-top:3px">' + RM.esc(JSON.stringify(d)) + '</div>';
+      } catch (e) {}
+      div.innerHTML = '<div class="when">' + RM.fmtDateTime(a.created_at) + '</div>' +
+        '<div><div class="what"><b>' + RM.esc(RM.actionLabel(a.action)) + '</b></div>' +
+        '<div class="who">' + RM.esc(a.actor_name) + '</div>' + details + '</div>';
+      ab.appendChild(div);
+    });
+
+    loadLatestReport(t);
+  }
+
+  function loadLatestReport(t) {
+    RM.api('/api/tickets/' + encodeURIComponent(t.public_code) + '/report').then(function (r) {
+      document.getElementById('reportPanel').classList.remove('hidden');
+      document.getElementById('reportVersion').textContent = 'الإصدار ' + r.version;
+      document.getElementById('reportText').textContent = r.plain_text || '';
+      document.getElementById('reportMeta').textContent = 'أُرسل في ' + RM.fmtDateTime(r.submitted_at) + ' — النص محفوظ مركزياً كما أنتجه نظام التقارير الأصلي.';
+    }).catch(function () {
+      document.getElementById('reportPanel').classList.add('hidden');
+    });
+  }
+
+  function populatePeople(t) {
+    var officerSel = document.getElementById('asOfficer');
+    var managerSel = document.getElementById('asManager');
+    if (officerSel.options.length) {
+      officerSel.value = t.assigned_officer_id;
+      managerSel.value = t.responsible_manager_id;
+      return;
+    }
+    function addUsers(sel, users) {
+      users.forEach(function (u) {
+        var o = document.createElement('option');
+        o.value = u.id; o.textContent = u.full_name + ' — ' + RM.roleLabel(u.role);
+        sel.appendChild(o);
+      });
+    }
+    RM.api('/api/users?role=risk_officer').then(function (r1) {
+      return RM.api('/api/users?role=senior_risk_officer').then(function (r2) {
+        addUsers(officerSel, (r1.users || []).concat(r2.users || []));
+        officerSel.value = t.assigned_officer_id;
+      });
+    }).catch(function () {});
+    var mgrRoles = ['risk_team_leader', 'risk_supervisor', 'risk_area_manager', 'risk_department_manager'];
+    var chain = Promise.resolve();
+    mgrRoles.forEach(function (role) {
+      chain = chain.then(function () {
+        return RM.api('/api/users?role=' + role).then(function (r) { addUsers(managerSel, r.users || []); }).catch(function () {});
+      });
+    });
+    chain.then(function () { managerSel.value = t.responsible_manager_id; });
+  }
+
+  function loadDetail() {
+    return RM.api('/api/tickets/' + encodeURIComponent(ticketParam)).then(render).catch(function (e) { RM.showError(e); });
+  }
+
+  function wireSubmit(formId, buildPath, buildBody, okMsg) {
+    document.getElementById(formId).addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      RM.postJson(buildPath(), buildBody()).then(function () {
+        showActionOk(okMsg);
+        loadDetail();
+      }).catch(function (e) { RM.showError(e); });
+    });
+  }
+
+  RM.requireSession().then(function () {
+    if (!ticketParam) { RM.showNotice('معرّف التذكرة مفقود في الرابط.', 'error'); return; }
+    loadDetail();
+
+    wireSubmit('adminApprovalForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/record-admin-approval'; },
+      function () { return { status: document.getElementById('aaStatus').value, note: document.getElementById('aaNote').value }; },
+      'تم تسجيل نتيجة الاعتماد الإداري');
+    wireSubmit('availabilityForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/record-availability'; },
+      function () { return { status: document.getElementById('avStatus').value, note: document.getElementById('avNote').value }; },
+      'تم تسجيل توفر العميل');
+    wireSubmit('noteForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/notes'; },
+      function () {
+        var body = { note: document.getElementById('noteText').value };
+        var cc = document.getElementById('creditComment').value.trim();
+        if (cc) body.credit_report_comment = cc;
+        return body;
+      },
+      'تمت إضافة الملاحظة');
+
+    wireSubmit('assignForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/assign'; },
+      function () {
+        return {
+          assigned_officer_id: document.getElementById('asOfficer').value,
+          responsible_manager_id: document.getElementById('asManager').value || null,
+        };
+      },
+      'تم حفظ التعيين');
+    wireSubmit('rescheduleForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/reschedule'; },
+      function () {
+        return { scheduled_visit_date: document.getElementById('rsDate').value, reason: document.getElementById('rsReason').value };
+      },
+      'تم حفظ الموعد الجديد مع الاحتفاظ بالمواعيد السابقة');
+    wireSubmit('correctionForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/review/request-correction'; },
+      function () { return { comment: document.getElementById('corrComment').value }; },
+      'تم إرسال طلب التصحيح للموظف');
+    wireSubmit('finalForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/review/final-decision'; },
+      function () {
+        var amt = document.getElementById('fdAmount').value.trim();
+        return {
+          final_evaluation_amount: amt ? amt : null,
+          final_decision: document.getElementById('fdDecision').value,
+          review_comment: document.getElementById('fdComment').value,
+        };
+      },
+      'تم تسجيل القرار النهائي وإغلاق التذكرة');
+    wireSubmit('cancelForm',
+      function () { return '/api/tickets/' + encodeURIComponent(ticketParam) + '/cancel'; },
+      function () { return { reason: document.getElementById('cxReason').value }; },
+      'تم إلغاء التذكرة');
+  }).catch(function () {});
+</script>
+</body>
+</html>

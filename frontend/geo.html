@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1C5EA8">
+<title>الهيكل الجغرافي — نظام إدارة المخاطر</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <div class="brand">
+    <span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+    <div><div class="brand-title">نظام إدارة المخاطر</div><div class="brand-sub">منصة مركزية — جميع المحافظات والفروع</div></div>
+  </div>
+  <nav class="main-nav">
+    <a href="/index.html" id="navHome">التذاكر واللوحة</a>
+    <a href="/ticket-new.html" id="navNewTicket" class="hidden">إنشاء تذكرة</a>
+    <a href="/geo.html" id="navGeo" class="active hidden">الهيكل الجغرافي</a>
+    <a href="/users.html" id="navUsers" class="hidden">المستخدمون</a>
+  </nav>
+  <div class="user-box"><span id="headerUserName"></span><button class="btn btn-ghost btn-sm" id="logoutBtn" type="button">تسجيل الخروج</button></div>
+</div></header>
+
+<div class="container">
+  <div id="apiNotice"></div>
+  <div id="pageNotice"></div>
+  <h1 class="page-title">الهيكل الجغرافي</h1>
+  <p class="page-sub">المحافظات (27) مرجع عام، والمناطق والفروع تُعرّف حسب هيكل الشركة. نطاقات رؤية المديرين تُبنى على هذا الهيكل.</p>
+
+  <div class="card">
+    <div class="card-head">المحافظات</div>
+    <div class="table-wrap"><table class="grid">
+      <thead><tr><th>المحافظة</th><th>English</th><th>الكود</th></tr></thead>
+      <tbody id="govBody"></tbody>
+    </table></div>
+    <div class="card-body hidden" id="govCreateWrap" style="border-top:1px solid var(--border)">
+      <form id="govForm" class="filters">
+        <div class="form-group grow"><label class="flabel">الاسم بالعربية</label><input type="text" id="govAr" required></div>
+        <div class="form-group grow"><label class="flabel">English name</label><input type="text" id="govEn" dir="ltr" required></div>
+        <div class="form-group"><label class="flabel">الكود</label><input type="text" id="govCode" dir="ltr" required></div>
+        <button class="btn btn-primary" type="submit">إضافة محافظة</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">المناطق</div>
+    <div class="card-body" style="padding-bottom:0">
+      <div class="form-group" style="max-width:320px"><label class="flabel">تصفية حسب المحافظة</label><select id="regionFilter"><option value="">كل المحافظات</option></select></div>
+    </div>
+    <div class="table-wrap"><table class="grid">
+      <thead><tr><th>المنطقة</th><th>English</th><th>المحافظة</th></tr></thead>
+      <tbody id="regionBody"></tbody>
+    </table></div>
+    <div class="card-body" id="regionFormWrap" style="border-top:1px solid var(--border)">
+      <form id="regionForm" class="filters">
+        <div class="form-group"><label class="flabel">المحافظة</label><select id="regionGov" required><option value="">اختر</option></select></div>
+        <div class="form-group grow"><label class="flabel">اسم المنطقة</label><input type="text" id="regionAr" required></div>
+        <div class="form-group grow"><label class="flabel">English name</label><input type="text" id="regionEn" dir="ltr"></div>
+        <button class="btn btn-primary" type="submit">إضافة منطقة</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">الفروع</div>
+    <div class="card-body" style="padding-bottom:0">
+      <div class="filters">
+        <div class="form-group"><label class="flabel">المحافظة</label><select id="branchFilterGov"><option value="">الكل</option></select></div>
+        <div class="form-group"><label class="flabel">المنطقة</label><select id="branchFilterRegion"><option value="">الكل</option></select></div>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="grid">
+      <thead><tr><th>الفرع</th><th>English</th><th>المحافظة</th><th>المنطقة</th><th>الكود</th><th>الحالة</th></tr></thead>
+      <tbody id="branchBody"></tbody>
+    </table></div>
+    <div class="card-body" id="branchFormWrap" style="border-top:1px solid var(--border)">
+      <form id="branchForm" class="filters">
+        <div class="form-group"><label class="flabel">المحافظة *</label><select id="branchGov" required><option value="">اختر</option></select></div>
+        <div class="form-group"><label class="flabel">المنطقة</label><select id="branchRegion"><option value="">بدون منطقة</option></select></div>
+        <div class="form-group grow"><label class="flabel">اسم الفرع *</label><input type="text" id="branchAr" required placeholder="مثال: فرع بني سويف"></div>
+        <div class="form-group grow"><label class="flabel">English name</label><input type="text" id="branchEn" dir="ltr"></div>
+        <div class="form-group"><label class="flabel">كود الفرع</label><input type="text" id="branchCode" dir="ltr"></div>
+        <button class="btn btn-primary" type="submit">إضافة فرع</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+  var govs = [];
+
+  function notice(msg, ok) {
+    document.getElementById('pageNotice').innerHTML =
+      '<div class="alert ' + (ok ? 'alert-ok' : 'alert-error') + '">' + RM.esc(msg) + '</div>';
+  }
+
+  function fill(sel, items, labelFn) {
+    items.forEach(function (it) {
+      var o = document.createElement('option'); o.value = it.id; o.textContent = labelFn(it); sel.appendChild(o);
+    });
+  }
+
+  function govName(id) {
+    var g = govs.find(function (x) { return x.id === id; });
+    return g ? g.name_ar : id;
+  }
+
+  function loadRegions() {
+    var gv = document.getElementById('regionFilter').value;
+    RM.api('/api/regions' + (gv ? '?governorate_id=' + encodeURIComponent(gv) : '')).then(function (r) {
+      var body = document.getElementById('regionBody');
+      body.innerHTML = (r.regions || []).length ? '' : '<tr><td colspan="3" style="text-align:center;color:var(--muted)">لا توجد مناطق</td></tr>';
+      (r.regions || []).forEach(function (x) {
+        var tr = document.createElement('tr');
+        tr.innerHTML = '<td>' + RM.esc(x.name_ar) + '</td><td dir="ltr" style="text-align:right">' + RM.esc(x.name_en || '—') + '</td><td>' + RM.esc(govName(x.governorate_id)) + '</td>';
+        body.appendChild(tr);
+      });
+    }).catch(function (e) { RM.showError(e); });
+  }
+
+  function loadBranchFilterRegions() {
+    var gv = document.getElementById('branchFilterGov').value;
+    var sel = document.getElementById('branchFilterRegion');
+    sel.innerHTML = '<option value="">الكل</option>';
+    if (!gv) { loadBranches(); return; }
+    RM.api('/api/regions?governorate_id=' + encodeURIComponent(gv)).then(function (r) {
+      fill(sel, r.regions || [], function (x) { return x.name_ar; });
+      loadBranches();
+    }).catch(function () { loadBranches(); });
+  }
+
+  function loadBranches() {
+    var gv = document.getElementById('branchFilterGov').value;
+    var rg = document.getElementById('branchFilterRegion').value;
+    var params = new URLSearchParams();
+    if (gv) params.set('governorate_id', gv);
+    if (rg) params.set('region_id', rg);
+    params.set('include_inactive', 'true');
+    RM.api('/api/branches?' + params.toString()).then(function (r) {
+      var body = document.getElementById('branchBody');
+      body.innerHTML = (r.branches || []).length ? '' : '<tr><td colspan="6" style="text-align:center;color:var(--muted)">لا توجد فروع</td></tr>';
+      (r.branches || []).forEach(function (b) {
+        var tr = document.createElement('tr');
+        tr.innerHTML =
+          '<td>' + RM.esc(b.name_ar) + '</td>' +
+          '<td dir="ltr" style="text-align:right">' + RM.esc(b.name_en || '—') + '</td>' +
+          '<td>' + RM.esc(b.governorate_name) + '</td>' +
+          '<td>' + RM.esc(b.region_name || '—') + '</td>' +
+          '<td dir="ltr" style="text-align:right">' + RM.esc(b.code || '—') + '</td>' +
+          '<td>' + (b.is_active ? '<span class="badge green">مفعّل</span>' : '<span class="badge red">معطّل</span>') + '</td>';
+        body.appendChild(tr);
+      });
+    }).catch(function (e) { RM.showError(e); });
+  }
+
+  function loadBranchFormRegions() {
+    var gv = document.getElementById('branchGov').value;
+    var sel = document.getElementById('branchRegion');
+    sel.innerHTML = '<option value="">بدون منطقة</option>';
+    if (!gv) return;
+    RM.api('/api/regions?governorate_id=' + encodeURIComponent(gv)).then(function (r) {
+      fill(sel, r.regions || [], function (x) { return x.name_ar; });
+    }).catch(function () {});
+  }
+
+  RM.requireSession().then(function (me) {
+    var isDept = me.role === 'risk_department_manager';
+    if (isDept) document.getElementById('govCreateWrap').classList.remove('hidden');
+    if (!me.is_management) {
+      document.getElementById('regionFormWrap').classList.add('hidden');
+      document.getElementById('branchFormWrap').classList.add('hidden');
+    }
+
+    RM.api('/api/governorates').then(function (r) {
+      govs = r.governorates || [];
+      var body = document.getElementById('govBody');
+      govs.forEach(function (g) {
+        var tr = document.createElement('tr');
+        tr.innerHTML = '<td>' + RM.esc(g.name_ar) + '</td><td dir="ltr" style="text-align:right">' + RM.esc(g.name_en) + '</td><td dir="ltr" style="text-align:right">' + RM.esc(g.code) + '</td>';
+        body.appendChild(tr);
+      });
+      fill(document.getElementById('regionFilter'), govs, function (g) { return g.name_ar; });
+      fill(document.getElementById('branchFilterGov'), govs, function (g) { return g.name_ar; });
+      fill(document.getElementById('regionGov'), govs, function (g) { return g.name_ar; });
+      fill(document.getElementById('branchGov'), govs, function (g) { return g.name_ar; });
+      loadRegions();
+      loadBranches();
+    }).catch(function (e) { RM.showError(e); });
+
+    document.getElementById('regionFilter').addEventListener('change', loadRegions);
+    document.getElementById('branchFilterGov').addEventListener('change', loadBranchFilterRegions);
+    document.getElementById('branchFilterRegion').addEventListener('change', loadBranches);
+    document.getElementById('branchGov').addEventListener('change', loadBranchFormRegions);
+
+    document.getElementById('govForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      RM.postJson('/api/governorates', {
+        name_ar: document.getElementById('govAr').value,
+        name_en: document.getElementById('govEn').value,
+        code: document.getElementById('govCode').value,
+      }).then(function () { notice('تمت إضافة المحافظة. أعد تحميل الصفحة لرؤيتها في كل القوائم.', true); ev.target.reset(); })
+        .catch(function (e) { notice(e.message || 'تعذّرت الإضافة', false); });
+    });
+
+    document.getElementById('regionForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      RM.postJson('/api/regions', {
+        governorate_id: document.getElementById('regionGov').value,
+        name_ar: document.getElementById('regionAr').value,
+        name_en: document.getElementById('regionEn').value,
+      }).then(function () { notice('تمت إضافة المنطقة.', true); ev.target.reset(); loadRegions(); loadBranchFormRegions(); loadBranchFilterRegions(); })
+        .catch(function (e) { notice(e.message || 'تعذّرت الإضافة', false); });
+    });
+
+    document.getElementById('branchForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      RM.postJson('/api/branches', {
+        governorate_id: document.getElementById('branchGov').value,
+        region_id: document.getElementById('branchRegion').value || null,
+        name_ar: document.getElementById('branchAr').value,
+        name_en: document.getElementById('branchEn').value,
+        code: document.getElementById('branchCode').value || null,
+      }).then(function () { notice('تمت إضافة الفرع.', true); ev.target.reset(); loadBranches(); })
+        .catch(function (e) { notice(e.message || 'تعذّرت الإضافة', false); });
+    });
+  }).catch(function () {});
+</script>
+</body>
+</html>
