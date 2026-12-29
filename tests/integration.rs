@@ -99,6 +99,7 @@ async fn start_with(rate: RateCfg) -> Option<TestServer> {
         login_delay_after_failures: rate.delay_after,
         login_delay_max_ms: rate.delay_max_ms,
         password_change_max_failures: rate.password_change_max,
+        db_max_connections: 10,
     };
     let app = risk_management::build_router(AppState::new(pool.clone(), config));
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
