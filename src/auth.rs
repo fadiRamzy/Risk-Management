@@ -30,6 +30,11 @@ use crate::{
 pub const SESSION_COOKIE: &str = "risk_session";
 pub const MIN_PASSWORD_LEN: usize = 10;
 
+/// Valid-format Argon2id hash of a random dummy password. Verified (and discarded)
+/// on the unknown-user login path so response timing does not reveal whether an
+/// email account exists. The dummy password itself is never issued to anyone.
+const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$xhBIjX7eiXkjVFbQClbvPg$1E4GsgxoWGm/vaJXgGrIJu0bEfZ8SKI2B332r6FZTJw";
+
 // ---------------------------------------------------------------- passwords
 pub fn hash_password(password: &str) -> ApiResult<String> {
     let salt = SaltString::generate(&mut OsRng);
@@ -290,6 +295,9 @@ pub async fn login(
     let row = match row {
         Some(r) => r,
         None => {
+            // Constant-work path: verify against a dummy hash so timing does not
+            // reveal whether the account exists. Result intentionally discarded.
+            let _ = verify_password(&req.password, DUMMY_PASSWORD_HASH);
             record_login_failure(&state, &ip, &email, None).await;
             return Err(ApiError::unauthorized("invalid email or password"));
         }

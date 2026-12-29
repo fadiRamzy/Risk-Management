@@ -30,6 +30,12 @@
     opts = opts || {};
     opts.credentials = 'same-origin';
     opts.headers = Object.assign({ 'Accept': 'application/json' }, opts.headers || {});
+    // Bound every bridge request so a stalled API can never hang the wizard init.
+    if (typeof AbortController !== 'undefined' && !opts.signal) {
+      var controller = new AbortController();
+      opts.signal = controller.signal;
+      setTimeout(function () { try { controller.abort(); } catch (e) {} }, 10000);
+    }
     return fetch(path, opts);
   }
 
@@ -63,15 +69,19 @@
   }
 
   // Kick off session check immediately (script is loaded in <head>).
+  // Never leaves a rejected promise behind: 401 redirects to login, other
+  // failures (including the fetch timeout) fall back to local preview mode.
   var mePromise = apiFetch('/api/auth/me')
     .then(function (r) {
-      if (r.status === 401) { state.unreachable = false; redirectToLogin(); throw new Error('unauthorized'); }
+      if (r.status === 401) { state.unreachable = false; redirectToLogin(); return null; }
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     })
-    .then(function (me) { state.ready = true; state.user = me; return me; })
-    .catch(function (err) {
-      if (err && err.message === 'unauthorized') throw err;
+    .then(function (me) {
+      if (!me) return null;
+      state.ready = true; state.user = me; return me;
+    })
+    .catch(function () {
       state.unreachable = true;
       showGateOverlay('تعذّر الاتصال بخادم منصة إدارة المخاطر. في وضع المعاينة المحلي يعمل النظام بالسلوك الأصلي (مسودة محلية على هذا الجهاز فقط)، ولن يتم حفظ شيء مركزياً.', true);
       return null;
@@ -81,7 +91,8 @@
     if (!ticketParam || !state.ready) return Promise.resolve(null);
     return apiFetch('/api/tickets/' + encodeURIComponent(ticketParam))
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (t) { state.ticket = t; return t; })
+      // Ticket detail endpoint wraps the ticket: { ticket, activities, schedules, permissions }.
+      .then(function (payload) { var t = (payload && payload.ticket) || payload || null; state.ticket = t; return t; })
       .catch(function () { return null; });
   }
 
@@ -95,6 +106,18 @@
     setIfEmpty('clientName', t.customer_name || '');
     setIfEmpty('visitDate', t.scheduled_visit_date || '');
     setIfEmpty('officerName', t.assigned_officer_name || '');
+    // Wizard init (no-draft branch) defaults visitDate to today AFTER this prefill.
+    // If no central/local draft took over, restore the ticket date over that default.
+    if (t.scheduled_visit_date) {
+      setTimeout(function () {
+        if (state.draftLoaded) return;
+        var el = document.getElementById('visitDate');
+        if (!el || !el.value) return;
+        var now = new Date();
+        var today = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2) + '-' + ('0' + now.getDate()).slice(-2);
+        if (el.value === today) el.value = t.scheduled_visit_date;
+      }, 700);
+    }
   }
 
   function currentDraftData() {
@@ -135,6 +158,7 @@
           .then(function (r) { return r && r.ok ? r.json() : null; })
           .then(function (payload) {
             if (payload && payload.draft_data) {
+              state.draftLoaded = true;
               try { localStorage.setItem(DRAFT_KEY, JSON.stringify(payload.draft_data)); } catch (e) {}
             }
             return payload;

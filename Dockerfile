@@ -2,10 +2,10 @@
 # Build stage (sqlx migrations are embedded at compile time)
 FROM rust:1-slim AS builder
 WORKDIR /app
-COPY Cargo.toml Cargo.lock* ./
+COPY Cargo.toml ./
 COPY src ./src
 COPY migrations ./migrations
-RUN cargo build --release --locked 2>/dev/null || cargo build --release
+RUN cargo build --release
 
 # Runtime stage
 FROM debian:bookworm-slim

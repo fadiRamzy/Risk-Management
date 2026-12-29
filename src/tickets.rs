@@ -127,7 +127,10 @@ pub fn col<T>(row: &sqlx::postgres::PgRow, name: &str) -> ApiResult<T>
 where
     T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
 {
-    row.try_get(name).map_err(|e| ApiError::internal(format!("bad column {name}: {e}")))
+    row.try_get(name).map_err(|e| {
+        tracing::error!(error = %e, column = name, "column decode failed");
+        ApiError::internal("internal data error")
+    })
 }
 
 pub fn ticket_from_row(row: &sqlx::postgres::PgRow) -> ApiResult<Ticket> {
@@ -455,7 +458,7 @@ pub async fn create_ticket(
     .bind(req.branch_id)
     .bind(&customer_name)
     .bind(&customer_phone)
-    .bind(&guarantor_details)
+    .bind(guarantor_details.clone())
     .bind(&financing_type)
     .bind(&application_no)
     .bind(&application_amount)
@@ -732,6 +735,8 @@ pub async fn assign_ticket(
 
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
+    // Re-check under the row lock (a final decision may have closed it meanwhile).
+    assert_open(&ticket)?;
     let action = if ticket.assigned_officer_id == req.assigned_officer_id {
         "manager_changed"
     } else {
@@ -782,7 +787,7 @@ pub async fn reschedule_ticket(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_management_scope(&state.pool, &user, &ticket).await?;
-    assert_status(&ticket, &["new", "scheduled", "awaiting_reschedule"], "reschedule");
+    assert_status(&ticket, &["new", "scheduled", "awaiting_reschedule"], "reschedule")?;
 
     sqlx::query("INSERT INTO ticket_schedules (ticket_id, scheduled_date, reason, set_by) VALUES ($1, $2, $3, $4)")
         .bind(ticket_id)
@@ -894,7 +899,7 @@ pub async fn record_availability(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_assigned_officer(&user, &ticket)?;
-    assert_status(&ticket, &["new", "scheduled", "awaiting_reschedule"], "record availability");
+    assert_status(&ticket, &["new", "scheduled", "awaiting_reschedule"], "record availability")?;
     if ticket.admin_approval_status != "approved" {
         return Err(ApiError::conflict("record the administrative approval outcome first"));
     }
@@ -943,7 +948,7 @@ async fn officer_transition(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_assigned_officer(user, &ticket)?;
-    assert_status(&ticket, allowed, action);
+    assert_status(&ticket, allowed, action)?;
     sqlx::query(update_sql)
         .bind(ticket_id)
         .execute(&mut *tx)
@@ -1066,7 +1071,7 @@ pub async fn request_correction(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_management_scope(&state.pool, &user, &ticket).await?;
-    assert_status(&ticket, &["report_submitted"], "request correction");
+    assert_status(&ticket, &["report_submitted"], "request correction")?;
     sqlx::query(
         "UPDATE tickets SET status = 'correction_requested', correction_comment = $1, review_comment = $1 WHERE id = $2",
     )
@@ -1110,7 +1115,7 @@ pub async fn final_decision(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_management_scope(&state.pool, &user, &ticket).await?;
-    assert_status(&ticket, &["report_submitted", "correction_requested", "visit_completed"], "record final decision");
+    assert_status(&ticket, &["report_submitted", "correction_requested", "visit_completed"], "record final decision")?;
     sqlx::query(
         "UPDATE tickets SET status = 'closed', final_evaluation_amount = CAST($1 AS numeric), \
          final_decision = $2, review_comment = CASE WHEN $3 = '' THEN review_comment ELSE $3 END, \
@@ -1154,7 +1159,7 @@ pub async fn cancel_ticket(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_management_scope(&state.pool, &user, &ticket).await?;
-    assert_open(&ticket);
+    assert_open(&ticket)?;
     sqlx::query("UPDATE tickets SET status = 'cancelled' WHERE id = $1")
         .bind(ticket_id)
         .execute(&mut *tx)

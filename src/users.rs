@@ -97,7 +97,9 @@ async fn insert_scopes(
     Ok(())
 }
 
-fn basic_user(row: &sqlx::postgres::PgRow) -> Value {
+fn basic_user(row: &sqlx::postgres::PgRow, privileged: bool) -> Value {
+    // Phone / employee code are exposed only to the account owner or the Risk
+    // Department Manager; the manager-wide directory stays minimal.
     json!({
         "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
         "email": row.try_get::<String, _>("email").unwrap_or_default(),
@@ -105,8 +107,8 @@ fn basic_user(row: &sqlx::postgres::PgRow) -> Value {
         "role": row.try_get::<String, _>("role").unwrap_or_default(),
         "scope_mode": row.try_get::<String, _>("scope_mode").unwrap_or_default(),
         "is_active": row.try_get::<bool, _>("is_active").unwrap_or(true),
-        "phone": row.try_get::<String, _>("phone").unwrap_or_default(),
-        "employee_code": row.try_get::<String, _>("employee_code").unwrap_or_default(),
+        "phone": if privileged { row.try_get::<String, _>("phone").unwrap_or_default() } else { String::new() },
+        "employee_code": if privileged { row.try_get::<String, _>("employee_code").unwrap_or_default() } else { String::new() },
     })
 }
 
@@ -135,7 +137,8 @@ pub async fn list_users(
     }
     builder.push(" ORDER BY full_name");
     let rows = builder.build().fetch_all(&state.pool).await.map_err(ApiError::from)?;
-    let items: Vec<Value> = rows.iter().map(basic_user).collect();
+    let privileged = user.role.can_administer_users();
+    let items: Vec<Value> = rows.iter().map(|r| basic_user(r, privileged)).collect();
     Ok(Json(json!({ "users": items })))
 }
 
@@ -225,7 +228,7 @@ pub async fn get_user(
         .await
         .map_err(ApiError::from)?
         .ok_or_else(|| ApiError::not_found("user not found"))?;
-    let mut out = basic_user(&row);
+    let mut out = basic_user(&row, is_self || is_dept_manager);
     if is_self || is_dept_manager {
         let scope_rows = sqlx::query(
             "SELECT governorate_id, region_id, branch_id FROM user_scopes WHERE user_id = $1",
@@ -362,7 +365,7 @@ pub async fn update_user(
         .fetch_one(&state.pool)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(basic_user(&row)))
+    Ok(Json(basic_user(&row, true)))
 }
 
 #[derive(Deserialize)]

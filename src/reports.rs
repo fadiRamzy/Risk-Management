@@ -52,7 +52,7 @@ pub async fn put_draft(
          ON CONFLICT (ticket_id, version) DO UPDATE SET draft_data = EXCLUDED.draft_data, updated_at = now()",
     )
     .bind(ticket_id)
-    .bind(&req.draft_data)
+    .bind(req.draft_data.clone())
     .execute(&state.pool)
     .await
     .map_err(ApiError::from)?;
@@ -140,7 +140,7 @@ pub async fn submit_report(
     )
     .bind(ticket_id)
     .bind(new_version)
-    .bind(&req.draft_data)
+    .bind(req.draft_data.clone())
     .bind(&req.plain_text)
     .bind(&html)
     .bind(user.id)

@@ -43,6 +43,9 @@ async fn connect_pool(database_url: &str) -> sqlx::PgPool {
 
 async fn serve() {
     let config = AppConfig::from_env();
+    if !config.cookie_secure {
+        tracing::warn!("COOKIE_SECURE=false: session cookies will be sent over plain HTTP. Set COOKIE_SECURE=true behind HTTPS in production.");
+    }
     let pool = connect_pool(&config.database_url).await;
     sqlx::migrate!("./migrations")
         .run(&pool)

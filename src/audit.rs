@@ -22,7 +22,7 @@ async fn insert_audit(
     .bind(action)
     .bind(entity_type)
     .bind(entity_id)
-    .bind(details)
+    .bind(details.clone())
     .bind(ip)
     .execute(conn)
     .await?;
@@ -70,7 +70,7 @@ pub async fn ticket_activity(
     .bind(ticket_id)
     .bind(actor_id)
     .bind(action)
-    .bind(details)
+    .bind(details.clone())
     .execute(conn)
     .await?;
     Ok(())
