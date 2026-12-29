@@ -42,7 +42,38 @@ impl Resp {
     }
 }
 
+/// Rate-limiter-relevant config knobs for `start_with` (defaults mirror
+/// `AppConfig::from_env` production defaults).
+#[derive(Clone)]
+struct RateCfg {
+    trust_proxy_headers: bool,
+    window_secs: u64,
+    account_ip_max: u64,
+    ip_max: u64,
+    delay_after: u64,
+    delay_max_ms: u64,
+    password_change_max: u64,
+}
+
+impl Default for RateCfg {
+    fn default() -> Self {
+        Self {
+            trust_proxy_headers: false,
+            window_secs: 900,
+            account_ip_max: 10,
+            ip_max: 50,
+            delay_after: 5,
+            delay_max_ms: 3_000,
+            password_change_max: 5,
+        }
+    }
+}
+
 async fn start() -> Option<TestServer> {
+    start_with(RateCfg::default()).await
+}
+
+async fn start_with(rate: RateCfg) -> Option<TestServer> {
     let url = std::env::var("TEST_DATABASE_URL").ok()?;
     let pool = PgPoolOptions::new()
         .max_connections(5)
@@ -61,7 +92,13 @@ async fn start() -> Option<TestServer> {
         cookie_secure: false,
         token_ttl_hours: 12,
         cors_origin: None,
-        trust_proxy_headers: false,
+        trust_proxy_headers: rate.trust_proxy_headers,
+        login_window_secs: rate.window_secs,
+        login_account_ip_max_failures: rate.account_ip_max,
+        login_ip_max_failures: rate.ip_max,
+        login_delay_after_failures: rate.delay_after,
+        login_delay_max_ms: rate.delay_max_ms,
+        password_change_max_failures: rate.password_change_max,
     };
     let app = risk_management::build_router(AppState::new(pool.clone(), config));
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -79,6 +116,17 @@ async fn http(
     cookie: Option<&str>,
     body: Option<&Value>,
 ) -> Resp {
+    http_h(addr, method, path, cookie, body, &[]).await
+}
+
+async fn http_h(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    body: Option<&Value>,
+    extra_headers: &[(&str, &str)],
+) -> Resp {
     let mut stream = TcpStream::connect(addr).await.expect("connect server");
     let body_str = body.map(|b| b.to_string()).unwrap_or_default();
     let mut req = format!(
@@ -86,6 +134,9 @@ async fn http(
     );
     if let Some(c) = cookie {
         req.push_str(&format!("Cookie: {c}\r\n"));
+    }
+    for (name, value) in extra_headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
     }
     if body.is_some() {
         req.push_str(&format!(
@@ -190,6 +241,24 @@ async fn login_cookie(addr: SocketAddr, email: &str, password: &str) -> String {
     .await;
     expect_status(&resp, 200, "login");
     cookie_of(&resp)
+}
+
+/// One login attempt, optionally carrying an X-Forwarded-For value so the
+/// trusted-proxy limiter buckets can be exercised end to end.
+async fn login_attempt(addr: SocketAddr, email: &str, password: &str, xff: Option<&str>) -> Resp {
+    let headers: Vec<(&str, &str)> = match xff {
+        Some(ip) => vec![("X-Forwarded-For", ip)],
+        None => Vec::new(),
+    };
+    http_h(
+        addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(&json!({ "email": email, "password": password })),
+        &headers,
+    )
+    .await
 }
 
 struct Geo {
@@ -1784,6 +1853,219 @@ async fn audit_log_read_access() {
 }
 
 #[tokio::test]
+async fn login_throttle_postgres_backed() {
+    let cfg = RateCfg {
+        trust_proxy_headers: true,
+        window_secs: 120,
+        account_ip_max: 3,
+        ip_max: 1_000,
+        delay_after: 1_000, // delays disabled in this config; covered by unit tests
+        delay_max_ms: 0,
+        password_change_max: 3,
+    };
+    let Some(mut srv) = start_with(cfg.clone()).await else {
+        eprintln!("SKIPPED login_throttle_postgres_backed: TEST_DATABASE_URL not set");
+        return;
+    };
+
+    // -- Per-(IP, account) hard throttle with Retry-After; the account itself
+    //    is never locked for other IPs.
+    let (_victim_id, victim_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    for i in 0..3 {
+        let r = login_attempt(srv.addr, &victim_email, "wrong-password-x", Some("1.1.1.1")).await;
+        expect_status(&r, 401, &format!("wrong login {i} from ip1"));
+    }
+    let r = login_attempt(srv.addr, &victim_email, PASSWORD, Some("1.1.1.1")).await;
+    expect_status(&r, 429, "4th attempt from throttled ip+account");
+    assert_eq!(r.json()["error"]["code"], "too_many_requests");
+    let retry_after: u64 = r
+        .header("retry-after")
+        .expect("Retry-After header on 429")
+        .parse()
+        .expect("Retry-After is numeric");
+    assert!(
+        (1..=120).contains(&retry_after),
+        "Retry-After within window: {retry_after}"
+    );
+    // Same credentials from a different IP succeed immediately (no account lock).
+    let r = login_attempt(srv.addr, &victim_email, PASSWORD, Some("2.2.2.2")).await;
+    expect_status(&r, 200, "correct login from another IP is not locked out");
+    // The throttled pair stays throttled; success elsewhere does not clear it.
+    let r = login_attempt(srv.addr, &victim_email, PASSWORD, Some("1.1.1.1")).await;
+    expect_status(
+        &r,
+        429,
+        "throttled ip+account pair remains throttled in-window",
+    );
+
+    // -- Counters survive a full server restart (new AppState, same DB).
+    srv.task.abort();
+    srv = start_with(cfg.clone())
+        .await
+        .expect("restarted test server");
+    let r = login_attempt(srv.addr, &victim_email, PASSWORD, Some("1.1.1.1")).await;
+    expect_status(&r, 429, "throttle persists across server restart");
+
+    // -- Unknown IP never forms a shared bucket and email submissions alone
+    //    never hard-lock the account: many failures, then a correct login works.
+    let (_victim2_id, victim2_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    for i in 0..6 {
+        let r = login_attempt(srv.addr, &victim2_email, "wrong-password-x", None).await;
+        expect_status(&r, 401, &format!("unknown-ip wrong login {i} must not 429"));
+    }
+    let r = login_attempt(srv.addr, &victim2_email, PASSWORD, None).await;
+    expect_status(
+        &r,
+        200,
+        "correct login after unknown-ip failures (no account lock)",
+    );
+
+    // -- A successful login clears the pair history (recovery path).
+    let (_victim3_id, victim3_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    for _ in 0..2 {
+        let r = login_attempt(
+            srv.addr,
+            &victim3_email,
+            "wrong-password-x",
+            Some("3.3.3.3"),
+        )
+        .await;
+        expect_status(&r, 401, "pre-success failures");
+    }
+    let r = login_attempt(srv.addr, &victim3_email, PASSWORD, Some("3.3.3.3")).await;
+    expect_status(&r, 200, "success clears counters");
+    for _ in 0..2 {
+        let r = login_attempt(
+            srv.addr,
+            &victim3_email,
+            "wrong-password-x",
+            Some("3.3.3.3"),
+        )
+        .await;
+        expect_status(&r, 401, "post-success failures restart from zero");
+    }
+    let r = login_attempt(srv.addr, &victim3_email, PASSWORD, Some("3.3.3.3")).await;
+    expect_status(&r, 200, "still allowed after cleared history + 2 failures");
+
+    // -- Password-change protection: audited failures, then bounded 429;
+    //    admin reset clears the throttle (recovery path).
+    let (user4_id, user4_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let (_dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
+    let dept = login_cookie(srv.addr, &dept_email, PASSWORD).await;
+    let cookie4 = login_cookie(srv.addr, &user4_email, PASSWORD).await;
+    for i in 0..3 {
+        let r = http(
+            srv.addr,
+            "POST",
+            "/api/auth/change-password",
+            Some(&cookie4),
+            Some(
+                &json!({"current_password": "wrong-current-x", "new_password": "new-password-123"}),
+            ),
+        )
+        .await;
+        expect_status(&r, 401, &format!("wrong current password {i}"));
+    }
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/change-password",
+        Some(&cookie4),
+        Some(&json!({"current_password": PASSWORD, "new_password": "new-password-123"})),
+    )
+    .await;
+    expect_status(&r, 429, "password-change throttled after max failures");
+    assert!(
+        r.header("retry-after").is_some(),
+        "Retry-After on password-change 429"
+    );
+    let failed_changes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs \
+         WHERE action = 'auth_password_change_failed' AND user_id = $1",
+    )
+    .bind(user4_id)
+    .fetch_one(&srv.pool)
+    .await
+    .expect("count failed-change audit rows");
+    assert!(
+        failed_changes >= 3,
+        "failed changes audited: {failed_changes}"
+    );
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("/api/users/{user4_id}/password"),
+        Some(&dept),
+        Some(&json!({"password": "reset-password-9"})),
+    )
+    .await;
+    expect_status(&r, 200, "admin reset clears throttle");
+    let cookie4b = login_cookie(srv.addr, &user4_email, "reset-password-9").await;
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/change-password",
+        Some(&cookie4b),
+        Some(&json!({"current_password": "reset-password-9", "new_password": "chosen-password-9"})),
+    )
+    .await;
+    expect_status(&r, 200, "password change works after admin reset");
+
+    srv.task.abort();
+
+    // -- Atomicity under concurrency: 20 parallel failures, zero lost updates.
+    let cfg = RateCfg {
+        trust_proxy_headers: true,
+        window_secs: 300,
+        account_ip_max: 1_000,
+        ip_max: 100_000,
+        delay_after: 1_000_000,
+        delay_max_ms: 0,
+        password_change_max: 5,
+    };
+    let srv2 = start_with(cfg).await.expect("concurrency test server");
+    let (_user5_id, user5_email) = make_user(&srv2.pool, "risk_officer", "scoped").await;
+    let addr = srv2.addr;
+    let mut handles = Vec::new();
+    for _ in 0..20 {
+        let email = user5_email.clone();
+        handles.push(tokio::spawn(async move {
+            login_attempt(addr, &email, "wrong-password-x", Some("9.9.9.9")).await
+        }));
+    }
+    for handle in handles {
+        let resp = handle.await.expect("concurrent login task");
+        expect_status(&resp, 401, "concurrent wrong login");
+    }
+    let account_ip_failures: i64 = sqlx::query_scalar(
+        "SELECT failures::bigint FROM login_attempts \
+         WHERE subject_type = 'account_ip' AND subject_key = $1",
+    )
+    .bind(format!("9.9.9.9|{user5_email}"))
+    .fetch_one(&srv2.pool)
+    .await
+    .expect("account_ip counter row");
+    assert_eq!(
+        account_ip_failures, 20,
+        "every concurrent failure counted exactly once"
+    );
+    let account_failures: i64 = sqlx::query_scalar(
+        "SELECT failures::bigint FROM login_attempts \
+         WHERE subject_type = 'account' AND subject_key = $1",
+    )
+    .bind(&user5_email)
+    .fetch_one(&srv2.pool)
+    .await
+    .expect("account counter row");
+    assert_eq!(
+        account_failures, 20,
+        "account counter counted every failure"
+    );
+
+    srv2.task.abort();
+}
+
+#[tokio::test]
 async fn security_headers_present() {
     let Some(srv) = start().await else {
         eprintln!("SKIPPED security_headers_present: TEST_DATABASE_URL not set");
@@ -1968,7 +2250,7 @@ async fn restricted_runtime_role_privileges() {
         format!("GRANT USAGE ON SCHEMA public TO {role}"),
         format!(
             "GRANT SELECT, INSERT, UPDATE ON governorates, regions, branches, \
-             users, user_scopes, tickets, reports TO {role}"
+             users, user_scopes, tickets, reports, login_attempts TO {role}"
         ),
         format!(
             "GRANT SELECT, INSERT ON ticket_activities, ticket_schedules, \
@@ -2000,6 +2282,30 @@ async fn restricted_runtime_role_privileges() {
         .execute(&pool)
         .await
         .expect("restricted role INSERT audit_logs");
+
+    // Rate-limiter counters: the runtime role inserts/upserts and resets by
+    // UPDATE (never DELETE, matching the staging hardening model).
+    sqlx::query(
+        "INSERT INTO login_attempts (subject_type, subject_key, failures) \
+         VALUES ('account', 'restricted-probe@test.local', 3)",
+    )
+    .execute(&pool)
+    .await
+    .expect("restricted role INSERT login_attempts");
+    sqlx::query(
+        "UPDATE login_attempts SET failures = 0 WHERE subject_key = 'restricted-probe@test.local'",
+    )
+    .execute(&pool)
+    .await
+    .expect("restricted role UPDATE (reset) login_attempts");
+    let del_attempts =
+        sqlx::query("DELETE FROM login_attempts WHERE subject_key = 'restricted-probe@test.local'")
+            .execute(&pool)
+            .await;
+    assert!(
+        del_attempts.is_err(),
+        "restricted role must not DELETE login_attempts"
+    );
 
     // History modification: denied at the privilege layer.
     let upd =

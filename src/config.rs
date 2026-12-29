@@ -15,6 +15,23 @@ pub struct AppConfig {
     /// Trust X-Forwarded-For / X-Real-IP for client IP (login limiter + audit).
     /// Enable ONLY when all traffic arrives via your own trusted reverse proxy.
     pub trust_proxy_headers: bool,
+    /// Fixed window (seconds) for the PostgreSQL login/password-change
+    /// failure counters. Clamped to 60..=86400 by `from_env`.
+    pub login_window_secs: u64,
+    /// Failed logins per (IP, account) inside one window before that pair is
+    /// throttled with 429. Never account-wide. Clamped to 1..=1000.
+    pub login_account_ip_max_failures: u64,
+    /// Failed logins per IP (all accounts) inside one window before 429.
+    /// Clamped to 1..=100000.
+    pub login_ip_max_failures: u64,
+    /// Account-wide failures after which logins gain a progressive delay
+    /// (delay only — a correct password still succeeds). Clamped to 0..=1000.
+    pub login_delay_after_failures: u64,
+    /// Cap for the progressive login delay, in milliseconds. Clamped to 0..=60000.
+    pub login_delay_max_ms: u64,
+    /// Failed current-password attempts per user inside one window before
+    /// further changes are throttled with 429. Clamped to 1..=1000.
+    pub password_change_max_failures: u64,
 }
 
 /// Placeholder substrings that must never be used as a JWT secret. Matched
@@ -64,6 +81,32 @@ pub fn clamp_token_ttl(hours: i64) -> i64 {
     hours.clamp(TOKEN_TTL_MIN_HOURS, TOKEN_TTL_MAX_HOURS)
 }
 
+/// Clamp an unsigned configured value into its supported range.
+pub fn clamp_bounded(value: u64, min: u64, max: u64) -> u64 {
+    value.clamp(min, max)
+}
+
+/// Read an unsigned env var, falling back to `default` (with a warning) when
+/// unparsable and clamping into `min..=max` when out of range.
+fn bounded_env(name: &str, default: u64, min: u64, max: u64) -> u64 {
+    match std::env::var(name) {
+        Ok(raw) => match raw.trim().parse::<u64>() {
+            Ok(v) => {
+                let clamped = clamp_bounded(v, min, max);
+                if clamped != v {
+                    eprintln!("warning: {name}={v} is outside {min}..={max}; using {clamped}");
+                }
+                clamped
+            }
+            Err(_) => {
+                eprintln!("warning: {name}={raw:?} is not a number; using default {default}");
+                default
+            }
+        },
+        Err(_) => default,
+    }
+}
+
 impl AppConfig {
     pub fn from_env() -> Self {
         let database_url =
@@ -109,6 +152,17 @@ impl AppConfig {
             trust_proxy_headers: std::env::var("TRUST_PROXY_HEADERS")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
+            login_window_secs: bounded_env("LOGIN_WINDOW_SECS", 900, 60, 86_400),
+            login_account_ip_max_failures: bounded_env(
+                "LOGIN_ACCOUNT_IP_MAX_FAILURES",
+                10,
+                1,
+                1_000,
+            ),
+            login_ip_max_failures: bounded_env("LOGIN_IP_MAX_FAILURES", 50, 1, 100_000),
+            login_delay_after_failures: bounded_env("LOGIN_DELAY_AFTER_FAILURES", 5, 0, 1_000),
+            login_delay_max_ms: bounded_env("LOGIN_DELAY_MAX_MS", 3_000, 0, 60_000),
+            password_change_max_failures: bounded_env("PASSWORD_CHANGE_MAX_FAILURES", 5, 1, 1_000),
         }
     }
 }
@@ -142,6 +196,15 @@ mod tests {
         // CI test secrets must keep passing validation.
         assert!(validate_jwt_secret("ci-integration-secret-not-a-real-secret").is_ok());
         assert!(validate_jwt_secret("e2e-secret-not-a-real-secret-0123456789abcdef").is_ok());
+    }
+
+    #[test]
+    fn bounded_values_are_clamped() {
+        assert_eq!(clamp_bounded(0, 60, 86_400), 60);
+        assert_eq!(clamp_bounded(900, 60, 86_400), 900);
+        assert_eq!(clamp_bounded(999_999, 60, 86_400), 86_400);
+        assert_eq!(clamp_bounded(0, 0, 1_000), 0);
+        assert_eq!(clamp_bounded(10_000, 1, 1_000), 1_000);
     }
 
     #[test]

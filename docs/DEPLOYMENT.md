@@ -41,6 +41,12 @@ Copy `.env.example` as a starting point; **never commit a real `.env`**.
 | `TOKEN_TTL_HOURS` | no | `12` | Clamped to **1..=72** by the server. |
 | `CORS_ORIGIN` | no | unset | Leave unset when the proxy serves frontend+API from one origin (recommended). Single exact origin only. |
 | `TRUST_PROXY_HEADERS` | no | `false` | `true` **only** behind your own proxy that strips client-supplied `X-Forwarded-For`. Enables real IPs for the login limiter and audit trail. |
+| `LOGIN_WINDOW_SECS` | no | `900` | Fixed window (seconds) for login/password-change failure counters; clamped **60..=86400**. Counters live in PostgreSQL (`login_attempts`), so throttling survives restarts and scales across instances. |
+| `LOGIN_ACCOUNT_IP_MAX_FAILURES` | no | `10` | Failed logins per (IP, account) per window before `429` + `Retry-After`. Per-pair only — never locks the account for other IPs. Clamped **1..=1000**. |
+| `LOGIN_IP_MAX_FAILURES` | no | `50` | Failed logins per IP (all accounts) per window before `429` + `Retry-After`. Clamped **1..=100000**. |
+| `LOGIN_DELAY_AFTER_FAILURES` | no | `5` | Account-wide failures before logins gain a progressive delay (250ms doubling, capped). Delay only — submitting an email alone can never lock that account, and an unknown/shared IP is never used as a bucket. Clamped **0..=1000**. |
+| `LOGIN_DELAY_MAX_MS` | no | `3000` | Cap for the progressive login delay (ms). Clamped **0..=60000**. |
+| `PASSWORD_CHANGE_MAX_FAILURES` | no | `5` | Failed current-password attempts per user per window before `429` + `Retry-After`; attempts are audited (`auth_password_change_failed`). Successful changes and admin resets clear the counter. Clamped **1..=1000**. |
 | `RUST_LOG` | no | `info` | `warning`/`error` in production if logs are noisy. |
 
 ## 3. Secrets

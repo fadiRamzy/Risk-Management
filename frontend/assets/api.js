@@ -59,6 +59,7 @@ window.RM = (function () {
           var err = new Error((body && body.error && body.error.message) || ('HTTP ' + r.status));
           err.status = r.status;
           err.code = body && body.error && body.error.code;
+          err.retryAfter = parseInt(r.headers.get('Retry-After') || '', 10) || null;
           throw err;
         }
         return body;
