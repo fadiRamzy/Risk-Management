@@ -323,7 +323,21 @@ async function main() {
     assert(client === 'عميل الاختبار أ', 'client prefilled from ticket, got: ' + client);
     // iScore parser + pdf.js lazy-load when the extraction modal opens (original design).
     await reportPage.evaluate(() => window.openExtractModal('client', null));
-    // Libraries lazy-load on file selection (handleExtractFile); feed a minimal PDF.
+    // Test-only observation: preload the extraction libs, then wrap the
+    // parser entry point so every assertion below runs against the exact
+    // analysis object the uploaded-file modal flow itself produces
+    // (handleExtractFile resolves window.IscoreParser at call time).
+    await reportPage.evaluate(async () => {
+      await window.loadExtractionLibs();
+      const IP = window.IscoreParser;
+      const orig = IP.analyzeText.bind(IP);
+      IP.analyzeText = async (...a) => {
+        const r = await orig(...a);
+        window.__iscoreTestAnalysis = r;
+        return r;
+      };
+    });
+    // Feed the SYNTHETIC fixture through the real modal upload path.
     await reportPage.locator('#exFileInput').setInputFiles({
       name: 'synthetic-iscore.pdf', mimeType: 'application/pdf',
       buffer: buildIscorePdf(), // SYNTHETIC fixture: invented data only (see iscore-fixture.mjs)
@@ -348,15 +362,15 @@ async function main() {
     });
     assert(parserOk, 'original IscoreParser + buildPlainText + copyReport present');
     // SYNTHETIC two-page detailed-format fixture: verify the exact extracted
-    // values through the real pdf.js path (exExtractPdfText in the wizard
-    // page), then the modal list, the wizard import mapping, and draft sync.
-    const analysis = await reportPage.evaluate(async (b64) => {
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const file = new File([bytes], 'synthetic-iscore.pdf', { type: 'application/pdf' });
-      const text = await window.exExtractPdfText(file, window.pdfjsLib);
-      const lookup = await window.exGetCodesLookup();
-      return await window.IscoreParser.analyzeText(text, lookup);
-    }, buildIscorePdf().toString('base64'));
+    // values against the analysis captured from the modal's own upload flow,
+    // then the modal list, the wizard import mapping, and draft sync.
+    await reportPage.waitForSelector('.ex-record-item', { timeout: 15000 });
+    const analysis = await reportPage.evaluate(() => window.__iscoreTestAnalysis);
+    assert(analysis, 'uploaded-file modal flow produced a captured analysis object');
+    const modalUsesCaptured = await reportPage.evaluate(() =>
+      window.__iscoreTestAnalysis !== undefined && window.__iscoreTestAnalysis.facilities === exFacilities);
+    assert(modalUsesCaptured === true,
+      'modal stored the exact facilities array returned by its own analyzeText call (exFacilities)');
     assert(analysis.detection.format === 'detailed' && analysis.detection.recognized === true,
       'fixture detected as detailed format: ' + JSON.stringify(analysis.detection));
     const EXPECTED_CLIENT = {
@@ -398,7 +412,6 @@ async function main() {
       'timeline order: ' + analysis.timeline.map((e) => e.type).join(','));
     assert(analysis.timeline[0].date === '2022-04-10' && analysis.timeline[3].date === '2025-02-20',
       'timeline anchors: ' + analysis.timeline.map((e) => e.date).join(','));
-    await reportPage.waitForSelector('.ex-record-item', { timeout: 15000 });
     const modalText = await reportPage.locator('#exRecordList').innerText();
     for (const needle of ['قرض شخصي', '250,000', 'ساري', 'بطاقة ائتمانية', '80,000', 'مغلق', 'غير معروف']) {
       assert(modalText.includes(needle), 'extraction modal lists ' + needle);
