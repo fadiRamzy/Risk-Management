@@ -553,6 +553,18 @@ pub async fn set_password(
     if updated.rows_affected() == 0 {
         return Err(ApiError::not_found("user not found"));
     }
+    // Recovery path: an authorized admin reset also clears the target's
+    // login-delay and password-change failure counters.
+    if let Ok(Some(email)) = sqlx::query_scalar::<_, String>(
+        "SELECT email FROM users WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    {
+        state.clear_account_failures(&email).await;
+    }
+    state.clear_password_change_failures(id).await;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
     audit::record_best_effort(
         &state.pool,

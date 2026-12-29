@@ -59,6 +59,19 @@
       location.href = (res && res.user && res.user.must_change_password)
         ? '/change-password.html' : safeNext();
     }).catch(function (e) {
+      if (e.code === 'too_many_requests') {
+        var secs = e.retryAfter || 60;
+        errBox.innerHTML = '<div class="alert alert-error">تم تجاوز عدد المحاولات المسموح من هذا الاتصال. أعد المحاولة بعد <span id="retrySecs">' + secs + '</span> ثانية.</div>';
+        btn.disabled = true;
+        var remaining = secs;
+        var timer = setInterval(function () {
+          remaining--;
+          var el = document.getElementById('retrySecs');
+          if (el) el.textContent = remaining;
+          if (remaining <= 0) { clearInterval(timer); btn.disabled = false; }
+        }, 1000);
+        return;
+      }
       btn.disabled = false;
       errBox.innerHTML = '<div class="alert alert-error">' + RM.esc(e.message || 'تعذّر تسجيل الدخول') + '</div>';
     });

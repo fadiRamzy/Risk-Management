@@ -727,6 +727,37 @@ async function main() {
     await off.ctx.close();
   });
 
+  await screen('17-password-change-throttle', async () => {
+    const { ctx, page } = await loginPage(browser, 'officer-a@rm.local', PW);
+    await page.goto(BASE + '/change-password.html');
+    await page.waitForSelector('#whoLine');
+    // Default PASSWORD_CHANGE_MAX_FAILURES=5: five wrong-current attempts are
+    // rejected 401; the next attempt is throttled 429 even with the correct
+    // current password, with an Arabic notice and a disabled submit button.
+    for (let i = 0; i < 5; i++) {
+      await page.fill('#currentPassword', 'wrong-current-' + i + '-xxxxxxxx');
+      await page.fill('#newPassword', 'brand-new-password-123');
+      await page.fill('#confirmPassword', 'brand-new-password-123');
+      await page.click('#changeBtn');
+      await page.waitForSelector('#changeError .alert-error');
+      await page.waitForFunction((n) => document.getElementById('changeBtn') && !document.getElementById('changeBtn').disabled, n);
+    }
+    await page.fill('#currentPassword', PW);
+    await page.fill('#newPassword', 'brand-new-password-123');
+    await page.fill('#confirmPassword', 'brand-new-password-123');
+    await page.click('#changeBtn');
+    await page.waitForFunction(() => document.getElementById('changeError').innerText.includes('تم تجاوز عدد محاولات تغيير كلمة المرور'));
+    assert(await page.isDisabled('#changeBtn'), 'submit disabled during password-change throttle');
+    await shot(page, '17-pwchange-throttle');
+    await ctx.close();
+    // Recovery: an authorized admin reset clears the throttle; the same
+    // (rotated) password then logs in successfully.
+    const reset = await api(seed.deptCookie, 'POST', `/api/users/${seed.officerA.id}/password`, { password: PW });
+    assert(reset.status === 200, 'admin reset ' + reset.status);
+    const relogin = await apiLogin('officer-a@rm.local', PW);
+    assert(!!relogin, 'login works after admin reset clears throttle');
+  });
+
   await browser.close();
   console.log(failures === 0 ? 'E2E RESULT: ALL SCREENS PASSED' : `E2E RESULT: ${failures} SCREEN(S) FAILED`);
   process.exit(failures === 0 ? 0 : 1);

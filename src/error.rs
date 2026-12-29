@@ -14,7 +14,7 @@ pub enum ApiError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
-    TooManyRequests(String),
+    TooManyRequests(String, Option<u64>),
     PasswordChangeRequired(String),
     Internal(String),
 }
@@ -36,7 +36,11 @@ impl ApiError {
         ApiError::Conflict(msg.into())
     }
     pub fn too_many_requests(msg: impl Into<String>) -> Self {
-        ApiError::TooManyRequests(msg.into())
+        ApiError::TooManyRequests(msg.into(), None)
+    }
+    /// 429 with a `Retry-After` header (seconds until the client may retry).
+    pub fn too_many_requests_retry_after(msg: impl Into<String>, retry_after_secs: u64) -> Self {
+        ApiError::TooManyRequests(msg.into(), Some(retry_after_secs.max(1)))
     }
     pub fn password_change_required(msg: impl Into<String>) -> Self {
         ApiError::PasswordChangeRequired(msg.into())
@@ -78,7 +82,7 @@ impl ApiError {
             | ApiError::Forbidden(m)
             | ApiError::NotFound(m)
             | ApiError::Conflict(m)
-            | ApiError::TooManyRequests(m)
+            | ApiError::TooManyRequests(m, _)
             | ApiError::PasswordChangeRequired(m)
             | ApiError::Internal(m) => m,
         }
@@ -96,8 +100,18 @@ impl std::error::Error for ApiError {}
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status();
+        let retry_after = match &self {
+            ApiError::TooManyRequests(_, secs) => *secs,
+            _ => None,
+        };
         let body = json!({ "error": { "code": self.code(), "message": self.message() } });
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let Some(secs) = retry_after {
+            if let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string()) {
+                response.headers_mut().insert(axum::http::header::RETRY_AFTER, value);
+            }
+        }
+        response
     }
 }
 

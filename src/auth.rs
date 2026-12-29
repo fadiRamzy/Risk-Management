@@ -24,7 +24,7 @@ use crate::{
     audit,
     authz::{GeoScope, Role},
     error::{ApiError, ApiResult},
-    state::{client_ip, AppState},
+    state::{client_ip, AppState, LoginGate},
 };
 
 pub const SESSION_COOKIE: &str = "risk_session";
@@ -310,20 +310,33 @@ pub async fn login(
     if email.is_empty() || req.password.is_empty() {
         return Err(ApiError::bad_request("email and password are required"));
     }
-    if !state.login_allowed(&ip, &email) {
-        audit::record_best_effort(
-            &state.pool,
-            None,
-            "auth_login_rate_limited",
-            "user",
-            "",
-            json!({ "email": email }),
-            &ip,
-        )
-        .await;
-        return Err(ApiError::too_many_requests(
-            "too many failed attempts; try again later",
-        ));
+    // PostgreSQL-backed throttling: hard 429 only for per-IP scopes (never a
+    // shared "unknown" bucket, never account-wide from email submissions);
+    // account-wide failures add a bounded progressive delay instead.
+    match state.login_gate(&ip, &email).await? {
+        LoginGate::Limited {
+            retry_after_secs,
+            reason,
+        } => {
+            audit::record_best_effort(
+                &state.pool,
+                None,
+                "auth_login_rate_limited",
+                "user",
+                "",
+                json!({ "email": email, "reason": reason }),
+                &ip,
+            )
+            .await;
+            return Err(ApiError::too_many_requests_retry_after(
+                "too many failed attempts; try again later",
+                retry_after_secs,
+            ));
+        }
+        LoginGate::Allow { delay_ms } if delay_ms > 0 => {
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        }
+        LoginGate::Allow { .. } => {}
     }
 
     let row = sqlx::query(
@@ -336,7 +349,9 @@ pub async fn login(
     .map_err(ApiError::from)?;
 
     async fn record_login_failure(state: &AppState, ip: &str, email: &str, user_id: Option<Uuid>) {
-        state.login_failed(ip, email);
+        if let Err(err) = state.record_login_failure(ip, email).await {
+            tracing::error!(error = %err, "login failure counter update failed");
+        }
         audit::record_best_effort(
             &state.pool,
             user_id,
@@ -367,7 +382,9 @@ pub async fn login(
         return Err(ApiError::unauthorized("invalid email or password"));
     }
 
-    state.login_succeeded(&ip, &email);
+    // Successful authentication clears the failure history for this
+    // account/IP pair: the recovery path out of any throttle/delay.
+    state.clear_login_failures(&ip, &email).await;
     let role_str: String = row.try_get("role").map_err(ApiError::from)?;
     let role = Role::parse(&role_str).ok_or_else(|| ApiError::internal("corrupt user role"))?;
     let token_version: i32 = row.try_get("token_version").map_err(ApiError::from)?;
@@ -462,7 +479,26 @@ pub async fn change_password(
         .map_err(ApiError::from)?
         .ok_or_else(|| ApiError::not_found("user not found"))?;
     let stored: String = row.try_get("password_hash").map_err(ApiError::from)?;
+    if let Some(retry_after_secs) = state.password_change_retry_after(user.id).await? {
+        audit::record_best_effort(
+            &state.pool,
+            Some(user.id),
+            "auth_password_change_rate_limited",
+            "user",
+            &user.id.to_string(),
+            json!({}),
+            &ip,
+        )
+        .await;
+        return Err(ApiError::too_many_requests_retry_after(
+            "too many failed attempts; try again later",
+            retry_after_secs,
+        ));
+    }
     if !verify_password(&req.current_password, &stored) {
+        if let Err(err) = state.record_password_change_failure(user.id).await {
+            tracing::error!(error = %err, "password-change failure counter update failed");
+        }
         // Failed current-password attempts are audited (details stay empty:
         // never record the attempted password itself).
         audit::record_best_effort(
@@ -492,6 +528,7 @@ pub async fn change_password(
     .execute(&state.pool)
     .await
     .map_err(ApiError::from)?;
+    state.clear_password_change_failures(user.id).await;
     audit::record_best_effort(
         &state.pool,
         Some(user.id),
