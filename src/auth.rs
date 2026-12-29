@@ -4,7 +4,7 @@
 //! establishes *who* the caller is. No e-mail integration of any kind.
 
 use argon2::{
-    password_hash::{PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{rand_core::OsRng, PasswordHasher, PasswordVerifier, SaltString},
     Argon2, PasswordHash,
 };
 use axum::{
@@ -15,8 +15,8 @@ use axum::{
 };
 use chrono::Utc;
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
-use password_hash::rand_core::OsRng;
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -207,7 +207,7 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(
-        parts: &axum::http::request::Parts,
+        parts: &mut axum::http::request::Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let token = token_from_headers(&parts.headers)

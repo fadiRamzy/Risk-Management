@@ -2,6 +2,7 @@
 //! Reads are available to any authenticated user; writes require management
 //! (governorate creation is restricted to the Risk Department Manager).
 
+use sqlx::Row;
 use axum::{
     extract::{Query, State},
     http::StatusCode,

@@ -57,6 +57,7 @@ def main() -> int:
         raw_lines = fh.read().splitlines()
     lines = [clean(ln) for ln in raw_lines]
     error_lines = 0
+    seen: set = set()
     first_nonempty = next((ln for ln in lines if ln), "")
     for i, ln in enumerate(lines):
         if not ln:
@@ -80,6 +81,10 @@ def main() -> int:
                     file_, line_, col_ = m.group(1), m.group(2), m.group(3)
                     break
             kind = "cargo" if is_error else "test"
+            key = ln.split("  -->")[0][:90]
+            if key in seen:
+                continue
+            seen.add(key)
             emit(file_, line_, col_, kind, ln)
     emit(
         None, None, None, "ci-annotate",

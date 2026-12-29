@@ -2,6 +2,7 @@
 //! `risk-bridge.js`. The server stores the engine's outputs verbatim: it performs
 //! no calculations and never rewrites `plain_text` / `html_snapshot` / draft JSON.
 
+use sqlx::Row;
 use axum::{
     extract::{Path, State},
     http::HeaderMap,

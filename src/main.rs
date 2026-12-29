@@ -6,6 +6,7 @@
 //!   (password via `--password` or the RISK_BOOTSTRAP_PASSWORD env var;
 //!    officer/manager scopes via repeatable `--governorate-id` / `--branch-id` flags.)
 
+use sqlx::Row;
 use std::collections::HashMap;
 
 use risk_management::{

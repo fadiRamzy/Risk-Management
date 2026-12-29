@@ -3,6 +3,7 @@
 //! Officers never see the user directory; management sees a minimal directory
 //! (needed for assignment dropdowns); full records are self / Department Manager.
 
+use sqlx::Row;
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,

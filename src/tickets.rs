@@ -8,6 +8,7 @@
 //! → movement/visit timestamps → report (reports.rs) → manager review/correction/
 //! final evaluation amount + decision.
 
+use sqlx::Row;
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
