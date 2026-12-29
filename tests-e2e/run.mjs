@@ -267,6 +267,11 @@ async function main() {
     assert(client === 'عميل الاختبار أ', 'client prefilled from ticket, got: ' + client);
     // iScore parser + pdf.js lazy-load when the extraction modal opens (original design).
     await reportPage.evaluate(() => window.openExtractModal('client', null));
+    // Libraries lazy-load on file selection (handleExtractFile); feed a minimal PDF.
+    await reportPage.locator('#exFileInput').setInputFiles({
+      name: 'iscore-test.pdf', mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'),
+    });
     try {
       await reportPage.waitForFunction(() => !!window.IscoreParser && typeof window.IscoreParser.analyzeText === 'function', null, { timeout: 10000 });
     } catch (e) {
