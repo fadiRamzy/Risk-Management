@@ -112,7 +112,7 @@ pub fn validate_cors_origin(raw: &str) -> Result<Option<String>, String> {
     let rest = origin
         .strip_prefix("https://")
         .or_else(|| origin.strip_prefix("http://"))
-        .ok_or_else(|| bad("must start with http:// or https://"))?;
+        .ok_or_else(|| format!("invalid CORS_ORIGIN {raw:?}: must start with http:// or https://"))?;
     if rest.is_empty() || rest.contains('/') {
         return bad("expected scheme://host[:port] with no path");
     }
