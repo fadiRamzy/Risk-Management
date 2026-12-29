@@ -50,12 +50,19 @@ login_code="$(curl -s -o /dev/null -w '%{http_code}' -c "$JAR" \
     "$BASE/api/auth/login")"
 [ "$login_code" = "200" ]; check "POST /api/auth/login (officer) 200" $?
 
-# 4. Session identity resolves to the officer.
-me="$(curl -s -b "$JAR" "$BASE/api/auth/me")"
+# 4. Session identity resolves to the officer. The cookie is forwarded
+#    explicitly: with COOKIE_SECURE=true curl's jar will not send a Secure
+#    cookie over plain HTTP, which would silently drop the session here.
+SESSION_COOKIE="$(awk '$6 == "risk_session" { print $6 "=" $7 }' "$JAR")"
+if [ -z "$SESSION_COOKIE" ]; then
+    echo "FAIL: no risk_session cookie issued by login"
+    failures=$((failures + 1))
+fi
+me="$(curl -s -H "Cookie: $SESSION_COOKIE" "$BASE/api/auth/me")"
 printf '%s' "$me" | grep -q "$OFFICER_EMAIL"; check "GET /api/auth/me contains officer email" $?
 
 # 5. Ticket listing works with the session cookie.
-[ "$(code_of "$BASE/api/tickets" -b "$JAR")" = "200" ]; check "GET /api/tickets 200 (session)" $?
+[ "$(code_of "$BASE/api/tickets" -H "Cookie: $SESSION_COOKIE")" = "200" ]; check "GET /api/tickets 200 (session)" $?
 
 if [ "$failures" -eq 0 ]; then
     echo "SMOKE-PASS base=$BASE"

@@ -23,7 +23,6 @@ Optional env:
   STAGING_MANAGER_EMAIL   default areamgr-staging@rm.local
 """
 
-import http.cookiejar
 import json
 import os
 import sys
@@ -49,22 +48,34 @@ def fail(message):
 
 
 class Client:
+    """Minimal API client. The session cookie is forwarded manually (from the
+    login response's Set-Cookie header) instead of via a cookie jar: with
+    COOKIE_SECURE=true the cookie is `Secure`, and cookie jars refuse to send
+    it back over plain HTTP, which would break seeding against a local or
+    tunnelled staging URL. Manual forwarding works over both HTTP and HTTPS.
+    """
+
     def __init__(self):
-        jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(jar)
-        )
+        self.opener = urllib.request.build_opener()
+        self.session_cookie = None
 
     def call(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
+        headers = {"Content-Type": "application/json"}
+        if self.session_cookie:
+            headers["Cookie"] = self.session_cookie
         req = urllib.request.Request(
             BASE + path,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         try:
             with self.opener.open(req, timeout=30) as resp:
+                if path.startswith("/api/auth/login"):
+                    set_cookie = resp.headers.get("Set-Cookie", "")
+                    if set_cookie:
+                        self.session_cookie = set_cookie.split(";")[0].strip()
                 return resp.status, json.loads(resp.read().decode() or "{}")
         except urllib.error.HTTPError as e:
             raw = e.read().decode(errors="replace")
