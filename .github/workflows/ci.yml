@@ -290,6 +290,10 @@ jobs:
           echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-16
+          # The postgresql-common wrapper would otherwise pick the newest
+          # preinstalled client (v18), whose dumps a PG16 server cannot
+          # restore (preamble "SET transaction_timeout" is fatal there).
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
       - name: Apply migrations (seed data included)
         run: |
           set -euo pipefail

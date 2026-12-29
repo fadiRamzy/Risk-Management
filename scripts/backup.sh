@@ -9,7 +9,9 @@
 #   BACKUP_DIR              directory for dumps        (default: ./backups)
 #   BACKUP_RETENTION_DAYS   delete dumps older than N (default: 14; 0 = keep all)
 #
-# Requires: pg_dump and pg_restore (PostgreSQL client tools, version >= server).
+# Requires: pg_dump and pg_restore with the SAME major version as the server
+# (e.g. PostgreSQL 16 tools for a PG16 server). A newer client can produce
+# dumps that older servers cannot restore.
 # Schedule with cron/systemd timer on the database host; see docs/DEPLOYMENT.md.
 set -euo pipefail
 

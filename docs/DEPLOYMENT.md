@@ -114,6 +114,13 @@ DATABASE_URL=postgres://risk_app:…@localhost:5432/risk_management \
 - Dumps land in `BACKUP_DIR` as `risk_management-YYYYMMDD-HHMMSS.dump`
   (mode 0600), are verified with `pg_restore --list`, and older dumps are
   pruned by retention.
+- The `pg_dump`/`pg_restore` client tools must match the server's **major**
+  version (PG16 tools for a PG16 server). A newer client can emit dumps an
+  older server cannot restore (observed in CI: PG18-client dumps contain
+  `SET transaction_timeout`, which is fatal to a PG16 restore preamble).
+  On Debian/Ubuntu, call `/usr/lib/postgresql/16/bin/pg_dump` directly or
+  put that directory first in `PATH` to bypass the postgresql-common
+  wrapper's newest-version selection.
 - **Copy dumps off the host** (object storage / another machine). A backup on
   the same disk as the database does not protect against disk loss.
 - **Rehearse restores**: `scripts/restore-check.sh` restores the newest dump

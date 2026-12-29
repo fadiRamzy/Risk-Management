@@ -12,7 +12,9 @@
 #   Connection: PGHOST/PGPORT/PGUSER/PGPASSWORD, or DATABASE_URL (the database
 #   component is swapped for the maintenance/scratch names automatically).
 #
-# Requires: pg_restore and psql (PostgreSQL client tools, version >= server).
+# Requires: pg_restore and psql with the SAME major version as the server
+# (e.g. PostgreSQL 16 tools for a PG16 server). A newer client can produce
+# dumps that older servers cannot restore.
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
