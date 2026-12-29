@@ -176,7 +176,7 @@ async function main() {
     await page.waitForFunction(() => document.getElementById('region').options.length > 1);
     await page.selectOption('#region', seed.region.id);
     await page.waitForFunction(() => document.getElementById('branch').options.length > 1);
-    await page.selectOption('#branch', { label: 'فرع الاختبار أ' });
+    await page.selectOption('#branch', seed.branchA.id);
     await page.waitForFunction(() => document.getElementById('officer').options.length > 1);
     await page.selectOption('#officer', seed.officerA.id);
     await page.fill('#customerName', 'عميل من الواجهة');
@@ -206,6 +206,7 @@ async function main() {
     await page.selectOption('#avStatus', 'unavailable');
     await page.click('#availabilityForm button[type=submit]');
     await page.waitForSelector('#actionNotice .alert-ok');
+    await page.waitForFunction(() => document.getElementById('tStatus').textContent.includes('موعد جديد'));
     const badge = await page.innerText('#tStatus');
     assert(badge.includes('موعد جديد'), 'awaiting reschedule badge: ' + badge);
     await ctx.close();
@@ -230,14 +231,14 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById('content').classList.contains('hidden'));
     await page.selectOption('#avStatus', 'available');
     await page.click('#availabilityForm button[type=submit]');
-    await page.waitForSelector('#actionNotice .alert-ok');
+    await page.waitForFunction(() => document.getElementById('tStatus').textContent.includes('مجدولة'));
     await page.waitForFunction(() => [...document.querySelectorAll('#visitButtons button')].some((b) => b.textContent.includes('التحرك')));
     await page.locator('#visitButtons button', { hasText: 'التحرك' }).click();
-    await page.waitForSelector('#actionNotice .alert-ok');
+    await page.waitForFunction(() => document.getElementById('tStatus').textContent.includes('في الطريق'));
     await page.locator('#visitButtons button', { hasText: 'بدء الزيارة' }).click();
-    await page.waitForSelector('#actionNotice .alert-ok');
+    await page.waitForFunction(() => document.getElementById('tStatus').textContent.includes('الزيارة جارية'));
     await page.locator('#visitButtons button', { hasText: 'إنهاء الزيارة' }).click();
-    await page.waitForSelector('#actionNotice .alert-ok');
+    await page.waitForFunction(() => document.getElementById('tStatus').textContent.includes('اكتملت الزيارة'));
     const badge = await page.innerText('#tStatus');
     assert(badge.includes('اكتملت الزيارة'), 'visit completed badge: ' + badge);
     await shot(page, '07-visit-completed');
@@ -261,9 +262,12 @@ async function main() {
       return el ? el.value : '';
     });
     assert(client === 'عميل الاختبار أ', 'client prefilled from ticket, got: ' + client);
-    const parserOk = await reportPage.evaluate(() =>
-      typeof window.IscoreParser === 'object' && typeof window.IscoreParser.analyzeText === 'function' &&
-      typeof window.buildPlainText === 'function' && typeof window.copyReport === 'function');
+    await reportPage.waitForFunction(() => !!window.IscoreParser && typeof window.IscoreParser.analyzeText === 'function');
+    const parserOk = await reportPage.evaluate(() => {
+      const IP = window.IscoreParser;
+      return !!IP && typeof IP.analyzeText === 'function' && typeof IP.parseArabicDate === 'function' &&
+        typeof window.buildPlainText === 'function' && typeof window.copyReport === 'function';
+    });
     assert(parserOk, 'original IscoreParser + buildPlainText + copyReport present');
     // central draft sync: edit a field, wait for debounced PUT, read back via API
     await reportPage.fill('#clientName', 'عميل الاختبار أ المعدل');
