@@ -34,6 +34,9 @@ impl ApiError {
     pub fn conflict(msg: impl Into<String>) -> Self {
         ApiError::Conflict(msg.into())
     }
+    pub fn too_many_requests(msg: impl Into<String>) -> Self {
+        ApiError::TooManyRequests(msg.into())
+    }
     pub fn internal(msg: impl Into<String>) -> Self {
         ApiError::Internal(msg.into())
     }
@@ -57,6 +60,7 @@ impl ApiError {
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -68,6 +72,7 @@ impl ApiError {
             | ApiError::Forbidden(m)
             | ApiError::NotFound(m)
             | ApiError::Conflict(m)
+            | ApiError::TooManyRequests(m)
             | ApiError::Internal(m) => m,
         }
     }

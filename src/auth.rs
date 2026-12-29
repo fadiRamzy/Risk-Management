@@ -337,7 +337,7 @@ pub async fn login(
     let is_active: bool = row.try_get("is_active").map_err(ApiError::from)?;
     let stored_hash: String = row.try_get("password_hash").map_err(ApiError::from)?;
     if !is_active || !verify_password(&req.password, &stored_hash) {
-        reject(&state, Some(user_id)).await;
+        record_login_failure(&state, &ip, &email, Some(user_id)).await;
         return Err(ApiError::unauthorized("invalid email or password"));
     }
 
