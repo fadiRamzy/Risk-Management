@@ -105,6 +105,10 @@ docker compose -f docker-compose.staging.yml ps
 # 7. Bootstrap the first department manager (synthetic staging account).
 #    Generate its password in this shell; it stays only in your environment
 #    (needed again in §4) and is never printed by the tooling.
+#    This administrator-issued password is flagged must-change: the first
+#    login may only complete a password change (enforced server-side on
+#    every protected route). The §4 seed/smoke scripts complete it
+#    automatically with their synthetic rotation.
 export STAGING_ADMIN_PASSWORD="$(openssl rand -hex 16)"
 docker compose -f docker-compose.staging.yml exec \
   -e RISK_BOOTSTRAP_PASSWORD="$STAGING_ADMIN_PASSWORD" app \

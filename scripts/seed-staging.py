@@ -14,6 +14,15 @@ Never use with real customer/employee data.
 Passwords are NEVER defaulted and NEVER printed. Generate strong synthetic
 passwords on the host (e.g. `openssl rand -hex 16`) and pass them via env.
 
+Administrator-issued passwords are flagged must-change server-side (the
+platform rejects every protected route until the change is completed).
+This script completes the mandatory change for the admin and the seeded
+users by rotating each initial synthetic password to a deterministic
+derivative (sha256 of a fixed staging-only tag plus the initial password,
+truncated) — the same derivation scripts/smoke-staging.sh applies — which
+keeps seed/smoke idempotent across re-runs. Real users instead choose
+their own new password in the change-password UI (reuse is rejected).
+
 Required env:
   STAGING_ADMIN_EMAIL, STAGING_ADMIN_PASSWORD       department manager (bootstrap)
   STAGING_OFFICER_PASSWORD, STAGING_MANAGER_PASSWORD  passwords for seeded users
@@ -23,6 +32,7 @@ Optional env:
   STAGING_MANAGER_EMAIL   default areamgr-staging@rm.local
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -86,6 +96,44 @@ class Client:
             return e.code, parsed
 
 
+def rotated_password(initial):
+    """Deterministic synthetic-staging rotation (must match smoke-staging.sh)."""
+    return hashlib.sha256(f"risk-staging-rotate-v1:{initial}".encode()).hexdigest()[:40]
+
+
+def unlocked_client(email, initial_password, label):
+    """Log in and, if a mandatory password change is pending, complete it.
+
+    Tries the initial (administrator-issued) password first, then the
+    rotated derivative, so re-runs against an already-rotated account work.
+    Returns a Client holding a fully unlocked session. Never prints values.
+    """
+    rotated = rotated_password(initial_password)
+    for candidate in (initial_password, rotated):
+        client = Client()
+        status, data = client.call(
+            "POST", "/api/auth/login", {"email": email, "password": candidate}
+        )
+        if status != 200:
+            continue
+        user = data.get("user") or {}
+        if user.get("must_change_password"):
+            status, data = client.call(
+                "POST", "/api/auth/change-password",
+                {"current_password": candidate, "new_password": rotated},
+            )
+            if status != 200:
+                fail(f"{label} mandatory password change failed: HTTP {status}: {data}")
+            client = Client()
+            status, data = client.call(
+                "POST", "/api/auth/login", {"email": email, "password": rotated}
+            )
+            if status != 200:
+                fail(f"{label} login after mandatory change failed: HTTP {status}")
+        return client
+    fail(f"{label} login failed for {email} (check the synthetic passwords)")
+
+
 def find_or_create(client, list_path, list_key, match, create_path, payload):
     status, data = client.call("GET", list_path)
     if status != 200:
@@ -145,12 +193,7 @@ def main():
             "e.g. openssl rand -hex 16; it is never printed)"
         )
 
-    client = Client()
-    status, _ = client.call(
-        "POST", "/api/auth/login", {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
-    )
-    if status != 200:
-        fail(f"admin login failed: HTTP {status} (check STAGING_ADMIN_* and that the app is up)")
+    client = unlocked_client(ADMIN_EMAIL, ADMIN_PASSWORD, "admin")
 
     status, data = client.call("GET", "/api/governorates")
     governorates = data.get("governorates", [])
@@ -181,17 +224,26 @@ def main():
 
     def mk_user(email, password, role, scope_mode, scopes):
         _, existing = client.call("GET", "/api/users")
+        found = None
         for u in existing.get("users", []):
             if u.get("email") == email:
-                return u, False
-        status, data = client.call("POST", "/api/users", {
-            "email": email, "full_name": email, "password": password,
-            "role": role, "scope_mode": scope_mode,
-            "phone": "01000000000", "employee_code": "", "scopes": scopes,
-        })
-        if status != 201:
-            fail(f"create user {email} -> HTTP {status}: {data}")
-        return data, True
+                found = u
+                break
+        if found is None:
+            status, data = client.call("POST", "/api/users", {
+                "email": email, "full_name": email, "password": password,
+                "role": role, "scope_mode": scope_mode,
+                "phone": "01000000000", "employee_code": "", "scopes": scopes,
+            })
+            if status != 201:
+                fail(f"create user {email} -> HTTP {status}: {data}")
+            found, made = data, True
+        else:
+            made = False
+        # Complete the mandatory first-login change (idempotent: an
+        # already-rotated account logs in with the rotated password).
+        unlocked_client(email, password, "seeded user")
+        return found, made
 
     officer, made = mk_user(OFFICER_EMAIL, OFFICER_PASSWORD, "risk_officer", "scoped", [])
     print(f"officer {'created' if made else 'exists'}: {OFFICER_EMAIL}")
@@ -210,7 +262,7 @@ def main():
         print(f"ticket {label} {state}: {ticket.get('public_code')}")
 
     print("seed-staging: OK (synthetic data only)")
-    print(f"seeded logins (passwords are the ones you passed via env): {OFFICER_EMAIL}, {MANAGER_EMAIL}")
+    print(f"seeded logins (mandatory change completed with the synthetic rotation): {OFFICER_EMAIL}, {MANAGER_EMAIL}")
 
 
 if __name__ == "__main__":

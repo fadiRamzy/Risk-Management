@@ -881,6 +881,173 @@ async fn auth_flow_and_revocation() {
 }
 
 #[tokio::test]
+async fn must_change_password_flow() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED must_change_password_flow: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (_dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
+    let dept_cookie = login_cookie(srv.addr, &dept_email, PASSWORD).await;
+
+    // Administrator-issued initial password (API creation flags must-change).
+    let email = format!("mustchange-{}@test.local", Uuid::new_v4());
+    let initial = "initial-password-1";
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/users",
+        Some(&dept_cookie),
+        Some(&json!({
+            "email": email, "full_name": "Must Change", "password": initial,
+            "role": "risk_officer", "scope_mode": "scoped", "scopes": [],
+        })),
+    )
+    .await;
+    expect_status(&r, 201, "dept manager creates user with initial password");
+    let created: serde_json::Value =
+        serde_json::from_str(&r.body).expect("create response is json");
+    let user_id = created["id"].as_str().expect("created user id").to_string();
+
+    let cookie = login_cookie(srv.addr, &email, initial).await;
+
+    // Allowlisted identity endpoint works and reports the flag.
+    let r = http(srv.addr, "GET", "/api/auth/me", Some(&cookie), None).await;
+    expect_status(&r, 200, "me allowed while must-change");
+    let me: serde_json::Value = serde_json::from_str(&r.body).expect("me is json");
+    assert_eq!(
+        me["must_change_password"], true,
+        "initial user flagged must-change: {me}"
+    );
+
+    // Every other protected route is rejected server-side with the dedicated code.
+    let r = http(srv.addr, "GET", "/api/tickets", Some(&cookie), None).await;
+    expect_status(&r, 403, "ticket list blocked while must-change");
+    let err: serde_json::Value = serde_json::from_str(&r.body).expect("error is json");
+    assert_eq!(
+        err["error"]["code"], "password_change_required",
+        "dedicated error code: {err}"
+    );
+    expect_status(
+        &http(srv.addr, "GET", "/api/users", Some(&cookie), None).await,
+        403,
+        "user directory blocked while must-change",
+    );
+    expect_status(
+        &http(
+            srv.addr,
+            "POST",
+            "/api/tickets",
+            Some(&cookie),
+            Some(&json!({})),
+        )
+        .await,
+        403,
+        "ticket create blocked while must-change",
+    );
+
+    // Reusing the current password does not complete the change.
+    expect_status(
+        &http(
+            srv.addr,
+            "POST",
+            "/api/auth/change-password",
+            Some(&cookie),
+            Some(&json!({"current_password": initial, "new_password": initial})),
+        )
+        .await,
+        400,
+        "reuse of current password rejected",
+    );
+    expect_status(
+        &http(
+            srv.addr,
+            "POST",
+            "/api/auth/change-password",
+            Some(&cookie),
+            Some(
+                &json!({"current_password": "nope-nope-nope", "new_password": "chosen-password-2"}),
+            ),
+        )
+        .await,
+        401,
+        "change with wrong current rejected",
+    );
+
+    // A proper change succeeds, clears the flag, and revokes the old session.
+    expect_status(
+        &http(
+            srv.addr,
+            "POST",
+            "/api/auth/change-password",
+            Some(&cookie),
+            Some(&json!({"current_password": initial, "new_password": "chosen-password-2"})),
+        )
+        .await,
+        200,
+        "mandatory change succeeds",
+    );
+    expect_status(
+        &http(srv.addr, "GET", "/api/auth/me", Some(&cookie), None).await,
+        401,
+        "old session revoked after mandatory change",
+    );
+    expect_status(
+        &http(
+            srv.addr,
+            "POST",
+            "/api/auth/login",
+            None,
+            Some(&json!({"email": email, "password": initial})),
+        )
+        .await,
+        401,
+        "initial password no longer works",
+    );
+
+    let cookie2 = login_cookie(srv.addr, &email, "chosen-password-2").await;
+    let r = http(srv.addr, "GET", "/api/auth/me", Some(&cookie2), None).await;
+    expect_status(&r, 200, "re-login with chosen password");
+    let me: serde_json::Value = serde_json::from_str(&r.body).expect("me is json");
+    assert_eq!(
+        me["must_change_password"], false,
+        "flag cleared after change: {me}"
+    );
+    expect_status(
+        &http(srv.addr, "GET", "/api/tickets", Some(&cookie2), None).await,
+        200,
+        "tickets unlocked after change",
+    );
+
+    // An administrator reset re-arms the flag.
+    expect_status(
+        &http(
+            srv.addr,
+            "POST",
+            &format!("/api/users/{user_id}/password"),
+            Some(&dept_cookie),
+            Some(&json!({"password": "reset-password-3"})),
+        )
+        .await,
+        200,
+        "admin reset",
+    );
+    let cookie3 = login_cookie(srv.addr, &email, "reset-password-3").await;
+    let r = http(srv.addr, "GET", "/api/auth/me", Some(&cookie3), None).await;
+    let me: serde_json::Value = serde_json::from_str(&r.body).expect("me is json");
+    assert_eq!(
+        me["must_change_password"], true,
+        "admin reset re-arms must-change: {me}"
+    );
+    expect_status(
+        &http(srv.addr, "GET", "/api/tickets", Some(&cookie3), None).await,
+        403,
+        "tickets blocked again after admin reset",
+    );
+
+    srv.task.abort();
+}
+
+#[tokio::test]
 async fn user_admin_permissions_and_redaction() {
     let Some(srv) = start().await else {
         eprintln!("SKIPPED user_admin_permissions_and_redaction: TEST_DATABASE_URL not set");

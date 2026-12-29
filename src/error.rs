@@ -15,6 +15,7 @@ pub enum ApiError {
     NotFound(String),
     Conflict(String),
     TooManyRequests(String),
+    PasswordChangeRequired(String),
     Internal(String),
 }
 
@@ -37,6 +38,9 @@ impl ApiError {
     pub fn too_many_requests(msg: impl Into<String>) -> Self {
         ApiError::TooManyRequests(msg.into())
     }
+    pub fn password_change_required(msg: impl Into<String>) -> Self {
+        ApiError::PasswordChangeRequired(msg.into())
+    }
     pub fn internal(msg: impl Into<String>) -> Self {
         ApiError::Internal(msg.into())
     }
@@ -49,6 +53,7 @@ impl ApiError {
             ApiError::NotFound(_) => "not_found",
             ApiError::Conflict(_) => "conflict",
             ApiError::TooManyRequests(_) => "too_many_requests",
+            ApiError::PasswordChangeRequired(_) => "password_change_required",
             ApiError::Internal(_) => "internal_error",
         }
     }
@@ -61,6 +66,7 @@ impl ApiError {
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+            ApiError::PasswordChangeRequired(_) => StatusCode::FORBIDDEN,
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -73,6 +79,7 @@ impl ApiError {
             | ApiError::NotFound(m)
             | ApiError::Conflict(m)
             | ApiError::TooManyRequests(m)
+            | ApiError::PasswordChangeRequired(m)
             | ApiError::Internal(m) => m,
         }
     }

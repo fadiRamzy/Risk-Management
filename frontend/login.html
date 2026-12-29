@@ -42,8 +42,8 @@
   }
 
   // Already signed in? Go straight to the platform.
-  RM.api('/api/auth/me').then(function () {
-    location.href = safeNext();
+  RM.api('/api/auth/me').then(function (u) {
+    location.href = (u && u.must_change_password) ? '/change-password.html' : safeNext();
   }).catch(function () { /* show form */ });
 
   document.getElementById('loginForm').addEventListener('submit', function (ev) {
@@ -55,8 +55,9 @@
     RM.postJson('/api/auth/login', {
       email: document.getElementById('email').value.trim(),
       password: document.getElementById('password').value,
-    }).then(function () {
-      location.href = safeNext();
+    }).then(function (res) {
+      location.href = (res && res.user && res.user.must_change_password)
+        ? '/change-password.html' : safeNext();
     }).catch(function (e) {
       btn.disabled = false;
       errBox.innerHTML = '<div class="alert alert-error">' + RM.esc(e.message || 'تعذّر تسجيل الدخول') + '</div>';
