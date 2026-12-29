@@ -156,7 +156,7 @@ pub async fn submit_report(
             if same_text == req.plain_text && same_html == html && same_draft == req.draft_data {
                 tx.commit().await.map_err(ApiError::from)?;
                 let ip = client_ip(&headers, state.config.trust_proxy_headers);
-                let _ = audit::record(
+                audit::record_best_effort(
                     &state.pool,
                     Some(user.id),
                     "ticket_report_submit_duplicate_ignored",

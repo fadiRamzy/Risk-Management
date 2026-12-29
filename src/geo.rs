@@ -117,7 +117,7 @@ pub async fn create_governorate(
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(
+    audit::record_best_effort(
         &state.pool,
         Some(user.id),
         "governorate_created",
@@ -212,7 +212,7 @@ pub async fn create_region(
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(
+    audit::record_best_effort(
         &state.pool,
         Some(user.id),
         "region_created",
@@ -356,7 +356,7 @@ pub async fn create_branch(
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(
+    audit::record_best_effort(
         &state.pool,
         Some(user.id),
         "branch_created",

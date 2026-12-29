@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1C5EA8">
+<title>سجل التدقيق — نظام إدارة المخاطر</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <div class="brand">
+    <span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+    <div><div class="brand-title">نظام إدارة المخاطر</div><div class="brand-sub">منصة مركزية — جميع المحافظات والفروع</div></div>
+  </div>
+  <nav class="main-nav">
+    <a href="/index.html" id="navHome">التذاكر واللوحة</a>
+    <a href="/ticket-new.html" id="navNewTicket" class="hidden">إنشاء تذكرة</a>
+    <a href="/geo.html" id="navGeo" class="hidden">الهيكل الجغرافي</a>
+    <a href="/users.html" id="navUsers" class="hidden">المستخدمون</a>
+    <a href="/audit.html" id="navAudit" class="active hidden">سجل التدقيق</a>
+  </nav>
+  <div class="user-box"><span id="headerUserName"></span><a class="btn btn-ghost btn-sm" href="/change-password.html">تغيير كلمة المرور</a><button class="btn btn-ghost btn-sm" id="logoutBtn" type="button">تسجيل الخروج</button></div>
+</div></header>
+
+<div class="container">
+  <div id="apiNotice"></div>
+  <div id="pageNotice"></div>
+  <h1 class="page-title">سجل التدقيق</h1>
+  <p class="page-sub">قراءة فقط — تُعرض الأحداث الأحدث أولاً، ولا يمكن تعديل السجل أو حذفه. الوصول مقصور على مدير إدارة المخاطر.</p>
+
+  <div id="auditContent" class="hidden">
+    <div class="card">
+      <div class="card-head">بحث وتصفية</div>
+      <div class="card-body">
+        <div class="filters">
+          <div class="form-group"><label class="flabel">الفاعل</label><select id="fActor"><option value="">الكل</option></select></div>
+          <div class="form-group"><label class="flabel">الإجراء</label><input type="text" id="fAction" dir="ltr" style="text-align:left" list="actionHints" placeholder="auth_login"></div>
+          <datalist id="actionHints">
+            <option value="auth_login"></option>
+            <option value="auth_login_failed"></option>
+            <option value="auth_login_rate_limited"></option>
+            <option value="auth_logout"></option>
+            <option value="auth_password_changed"></option>
+            <option value="auth_password_change_failed"></option>
+            <option value="user_created"></option>
+            <option value="user_updated"></option>
+            <option value="user_password_reset"></option>
+            <option value="ticket_created"></option>
+            <option value="ticket_report_submit_duplicate_ignored"></option>
+            <option value="governorate_created"></option>
+            <option value="region_created"></option>
+            <option value="branch_created"></option>
+          </datalist>
+          <div class="form-group"><label class="flabel">نوع الكيان</label><input type="text" id="fEntityType" dir="ltr" style="text-align:left" placeholder="ticket"></div>
+          <div class="form-group grow"><label class="flabel">معرّف الكيان</label><input type="text" id="fEntityId" dir="ltr" style="text-align:left"></div>
+          <div class="form-group"><label class="flabel">من تاريخ</label><input type="datetime-local" id="fFrom"></div>
+          <div class="form-group"><label class="flabel">إلى تاريخ</label><input type="datetime-local" id="fTo"></div>
+          <button class="btn btn-primary" id="applyFilters" type="button">عرض السجل</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">الأحداث <span class="badge" id="countBadge" style="margin-inline-start:auto"></span></div>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>الوقت</th><th>الفاعل</th><th>الإجراء</th><th>الكيان</th><th>التفاصيل</th><th>عنوان IP</th></tr></thead>
+          <tbody id="auditBody"><tr><td colspan="6" style="text-align:center;color:var(--muted)">جارٍ التحميل…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div style="text-align:center">
+      <button class="btn btn-ghost hidden" id="loadMore" type="button">تحميل المزيد</button>
+    </div>
+  </div>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+  var state = { cursor: null, done: false, loaded: 0 };
+
+  function buildQuery() {
+    var p = new URLSearchParams();
+    p.set('limit', '50');
+    var v;
+    if ((v = document.getElementById('fActor').value)) p.set('user_id', v);
+    if ((v = document.getElementById('fAction').value.trim())) p.set('action', v);
+    if ((v = document.getElementById('fEntityType').value.trim())) p.set('entity_type', v);
+    if ((v = document.getElementById('fEntityId').value.trim())) p.set('entity_id', v);
+    if ((v = document.getElementById('fFrom').value)) p.set('from', new Date(v).toISOString());
+    if ((v = document.getElementById('fTo').value)) p.set('to', new Date(v).toISOString());
+    if (state.cursor) p.set('cursor', state.cursor);
+    return p.toString();
+  }
+
+  function renderRow(log) {
+    var tr = document.createElement('tr');
+    var actor = log.actor_full_name
+      ? RM.esc(log.actor_full_name) + '<br><small dir="ltr" style="display:block;text-align:right;color:var(--muted)">' + RM.esc(log.actor_email || '') + '</small>'
+      : '<span style="color:var(--muted)">—</span>';
+    var entity = RM.esc(log.entity_type || '') + (log.entity_id ? '<br><small dir="ltr" style="display:block;text-align:right;color:var(--muted)">' + RM.esc(log.entity_id) + '</small>' : '');
+    var details = log.details && Object.keys(log.details).length
+      ? '<details><summary>عرض التفاصيل</summary><pre dir="ltr" style="text-align:left;white-space:pre-wrap;margin:6px 0 0">' + RM.esc(JSON.stringify(log.details, null, 2)) + '</pre></details>'
+      : '<span style="color:var(--muted)">—</span>';
+    tr.innerHTML =
+      '<td>' + RM.esc(RM.fmtDateTime(log.created_at)) + '</td>' +
+      '<td>' + actor + '</td>' +
+      '<td dir="ltr" style="text-align:right;font-weight:700">' + RM.esc(log.action) + '</td>' +
+      '<td>' + entity + '</td>' +
+      '<td>' + details + '</td>' +
+      '<td dir="ltr" style="text-align:right">' + RM.esc(log.ip_address || '—') + '</td>';
+    return tr;
+  }
+
+  function loadLogs(reset) {
+    if (reset) {
+      state.cursor = null;
+      state.done = false;
+      state.loaded = 0;
+      document.getElementById('auditBody').innerHTML = '';
+    }
+    if (state.done) return;
+    RM.api('/api/audit-logs?' + buildQuery()).then(function (res) {
+      var logs = res.logs || [];
+      var body = document.getElementById('auditBody');
+      if (reset && logs.length === 0) {
+        body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted)">لا توجد أحداث مطابقة</td></tr>';
+      }
+      logs.forEach(function (log) { body.appendChild(renderRow(log)); });
+      state.loaded += logs.length;
+      state.cursor = res.next_cursor || null;
+      state.done = !state.cursor;
+      document.getElementById('loadMore').classList.toggle('hidden', state.done);
+      document.getElementById('countBadge').textContent = state.loaded + ' حدث';
+    }).catch(function (e) { RM.showError(e); });
+  }
+
+  RM.requireSession().then(function (me) {
+    if (me.role !== 'risk_department_manager') {
+      document.getElementById('pageNotice').innerHTML =
+        '<div class="alert alert-error">سجل التدقيق متاح لمدير إدارة المخاطر فقط.</div>';
+      return;
+    }
+    document.getElementById('auditContent').classList.remove('hidden');
+    RM.api('/api/users?limit=500').then(function (res) {
+      var sel = document.getElementById('fActor');
+      (res.users || []).forEach(function (u) {
+        var opt = document.createElement('option');
+        opt.value = u.id;
+        opt.textContent = u.full_name + ' — ' + u.email;
+        sel.appendChild(opt);
+      });
+    }).catch(function () {});
+    loadLogs(true);
+  }).catch(function () {});
+
+  document.getElementById('applyFilters').addEventListener('click', function () { loadLogs(true); });
+  document.getElementById('loadMore').addEventListener('click', function () { loadLogs(false); });
+</script>
+</body>
+</html>

@@ -90,6 +90,7 @@ pub fn build_router(state: AppState) -> Router {
             get(users::get_user).patch(users::update_user),
         )
         .route("/api/users/{id}/password", post(users::set_password))
+        .route("/api/audit-logs", get(audit::list_audit_logs))
         .route(
             "/api/governorates",
             get(geo::list_governorates).post(geo::create_governorate),

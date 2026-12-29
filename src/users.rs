@@ -456,7 +456,7 @@ pub async fn set_password(
         return Err(ApiError::not_found("user not found"));
     }
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(
+    audit::record_best_effort(
         &state.pool,
         Some(user.id),
         "user_password_reset",

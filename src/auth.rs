@@ -311,7 +311,7 @@ pub async fn login(
         return Err(ApiError::bad_request("email and password are required"));
     }
     if !state.login_allowed(&ip, &email) {
-        let _ = audit::record(
+        audit::record_best_effort(
             &state.pool,
             None,
             "auth_login_rate_limited",
@@ -337,7 +337,7 @@ pub async fn login(
 
     async fn record_login_failure(state: &AppState, ip: &str, email: &str, user_id: Option<Uuid>) {
         state.login_failed(ip, email);
-        let _ = audit::record(
+        audit::record_best_effort(
             &state.pool,
             user_id,
             "auth_login_failed",
@@ -374,7 +374,7 @@ pub async fn login(
     let user_email: String = row.try_get("email").map_err(ApiError::from)?;
     let token = issue_token(&state, user_id, &user_email, role, token_version)?;
 
-    let _ = audit::record(
+    audit::record_best_effort(
         &state.pool,
         Some(user_id),
         "auth_login",
@@ -420,7 +420,7 @@ pub async fn logout(
         .bind(user.id)
         .execute(&state.pool)
         .await;
-    let _ = audit::record(
+    audit::record_best_effort(
         &state.pool,
         Some(user.id),
         "auth_logout",
@@ -463,6 +463,18 @@ pub async fn change_password(
         .ok_or_else(|| ApiError::not_found("user not found"))?;
     let stored: String = row.try_get("password_hash").map_err(ApiError::from)?;
     if !verify_password(&req.current_password, &stored) {
+        // Failed current-password attempts are audited (details stay empty:
+        // never record the attempted password itself).
+        audit::record_best_effort(
+            &state.pool,
+            Some(user.id),
+            "auth_password_change_failed",
+            "user",
+            &user.id.to_string(),
+            json!({}),
+            &ip,
+        )
+        .await;
         return Err(ApiError::unauthorized("current password is incorrect"));
     }
     if req.new_password == req.current_password {
@@ -480,7 +492,7 @@ pub async fn change_password(
     .execute(&state.pool)
     .await
     .map_err(ApiError::from)?;
-    let _ = audit::record(
+    audit::record_best_effort(
         &state.pool,
         Some(user.id),
         "auth_password_changed",
@@ -524,6 +536,7 @@ mod tests {
         assert!(must_change_allows_path("/api/auth/me"));
         assert!(!must_change_allows_path("/api/tickets"));
         assert!(!must_change_allows_path("/api/users"));
+        assert!(!must_change_allows_path("/api/audit-logs"));
         assert!(!must_change_allows_path("/api/auth/change-password/extra"));
         assert!(!must_change_allows_path("/api/auth/me/"));
         assert!(!must_change_allows_path(""));
