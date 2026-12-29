@@ -110,6 +110,61 @@ jobs:
           if [ -f /tmp/integration.log ]; then python3 -u scripts/ci-annotate.py /tmp/integration.log; fi
 
 
+
+  e2e:
+    name: Browser E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: risk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d risk_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/risk_test
+      JWT_SECRET: e2e-secret-not-a-real-secret-0123456789abcdef
+      BIND_ADDR: 127.0.0.1:8080
+      FRONTEND_DIR: ${{ github.workspace }}/frontend
+      COOKIE_SECURE: "false"
+      E2E_BASE_URL: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build server
+        run: cargo build
+      - name: Start server and bootstrap department manager
+        run: |
+          nohup ./target/debug/risk-management > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fs http://127.0.0.1:8080/api/health > /dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:8080/api/health
+          ./target/debug/risk-management create-user --email dept@rm.local --name "E2E Dept Manager" --role risk_department_manager --scope-mode national --password e2e-dept-pass-123
+      - name: Install Playwright core
+        working-directory: tests-e2e
+        run: npm install --no-audit --no-fund
+      - name: Run browser E2E
+        run: |
+          set -uo pipefail
+          node tests-e2e/run.mjs 2>&1 | tee /tmp/e2e.log
+          ec=${PIPESTATUS[0]}
+          exit $ec
+      - name: Annotate E2E failures
+        if: always()
+        run: |
+          if [ -f /tmp/server.log ]; then tail -n 80 /tmp/server.log >> /tmp/e2e.log || true; fi
+          if [ -f /tmp/e2e.log ]; then python3 -u scripts/ci-annotate.py /tmp/e2e.log || true; fi
+
   frontend:
     name: Frontend JS syntax
     runs-on: ubuntu-latest

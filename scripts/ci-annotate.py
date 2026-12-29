@@ -70,7 +70,7 @@ def main() -> int:
             or low.startswith("build failed")
         )
         is_panic = "panicked at" in ln
-        is_test_fail = ln.startswith("test ") and " FAILED" in ln
+        is_test_fail = (ln.startswith("test ") and " FAILED" in ln) or ln.startswith("E2EFAIL")
         if is_error or is_panic or is_test_fail:
             if is_error:
                 error_lines += 1
