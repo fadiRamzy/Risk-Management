@@ -160,19 +160,9 @@ impl AppConfig {
                 1_000,
             ),
             login_ip_max_failures: bounded_env("LOGIN_IP_MAX_FAILURES", 50, 1, 100_000),
-            login_delay_after_failures: bounded_env(
-                "LOGIN_DELAY_AFTER_FAILURES",
-                5,
-                0,
-                1_000,
-            ),
+            login_delay_after_failures: bounded_env("LOGIN_DELAY_AFTER_FAILURES", 5, 0, 1_000),
             login_delay_max_ms: bounded_env("LOGIN_DELAY_MAX_MS", 3_000, 0, 60_000),
-            password_change_max_failures: bounded_env(
-                "PASSWORD_CHANGE_MAX_FAILURES",
-                5,
-                1,
-                1_000,
-            ),
+            password_change_max_failures: bounded_env("PASSWORD_CHANGE_MAX_FAILURES", 5, 1, 1_000),
         }
     }
 }

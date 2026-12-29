@@ -59,10 +59,7 @@ pub fn progressive_delay_ms(failures: u64, delay_after: u64, max_ms: u64) -> u64
         return 0;
     }
     let steps = (failures - delay_after - 1).min(16) as u32;
-    250u64
-        .checked_shl(steps)
-        .unwrap_or(u64::MAX)
-        .min(max_ms)
+    250u64.checked_shl(steps).unwrap_or(u64::MAX).min(max_ms)
 }
 
 /// Whether `ip` may key IP-scoped buckets. The literal "unknown" (no trusted
@@ -257,9 +254,7 @@ impl AppState {
             .counter(SUBJ_PASSWORD_CHANGE, &user_id.to_string())
             .await?;
         match counter.window_start {
-            Some(window_start)
-                if counter.failures >= self.config.password_change_max_failures =>
-            {
+            Some(window_start) if counter.failures >= self.config.password_change_max_failures => {
                 Ok(Some(self.retry_after_secs(window_start)))
             }
             _ => Ok(None),

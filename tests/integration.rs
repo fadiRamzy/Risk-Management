@@ -1883,13 +1883,20 @@ async fn login_throttle_postgres_backed() {
         .expect("Retry-After header on 429")
         .parse()
         .expect("Retry-After is numeric");
-    assert!((1..=120).contains(&retry_after), "Retry-After within window: {retry_after}");
+    assert!(
+        (1..=120).contains(&retry_after),
+        "Retry-After within window: {retry_after}"
+    );
     // Same credentials from a different IP succeed immediately (no account lock).
     let r = login_attempt(srv.addr, &victim_email, PASSWORD, Some("2.2.2.2")).await;
     expect_status(&r, 200, "correct login from another IP is not locked out");
     // The throttled pair stays throttled; success elsewhere does not clear it.
     let r = login_attempt(srv.addr, &victim_email, PASSWORD, Some("1.1.1.1")).await;
-    expect_status(&r, 429, "throttled ip+account pair remains throttled in-window");
+    expect_status(
+        &r,
+        429,
+        "throttled ip+account pair remains throttled in-window",
+    );
 
     // -- Counters survive a full server restart (new AppState, same DB).
     srv.task.abort();
@@ -1907,18 +1914,34 @@ async fn login_throttle_postgres_backed() {
         expect_status(&r, 401, &format!("unknown-ip wrong login {i} must not 429"));
     }
     let r = login_attempt(srv.addr, &victim2_email, PASSWORD, None).await;
-    expect_status(&r, 200, "correct login after unknown-ip failures (no account lock)");
+    expect_status(
+        &r,
+        200,
+        "correct login after unknown-ip failures (no account lock)",
+    );
 
     // -- A successful login clears the pair history (recovery path).
     let (_victim3_id, victim3_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
     for _ in 0..2 {
-        let r = login_attempt(srv.addr, &victim3_email, "wrong-password-x", Some("3.3.3.3")).await;
+        let r = login_attempt(
+            srv.addr,
+            &victim3_email,
+            "wrong-password-x",
+            Some("3.3.3.3"),
+        )
+        .await;
         expect_status(&r, 401, "pre-success failures");
     }
     let r = login_attempt(srv.addr, &victim3_email, PASSWORD, Some("3.3.3.3")).await;
     expect_status(&r, 200, "success clears counters");
     for _ in 0..2 {
-        let r = login_attempt(srv.addr, &victim3_email, "wrong-password-x", Some("3.3.3.3")).await;
+        let r = login_attempt(
+            srv.addr,
+            &victim3_email,
+            "wrong-password-x",
+            Some("3.3.3.3"),
+        )
+        .await;
         expect_status(&r, 401, "post-success failures restart from zero");
     }
     let r = login_attempt(srv.addr, &victim3_email, PASSWORD, Some("3.3.3.3")).await;
@@ -1927,8 +1950,7 @@ async fn login_throttle_postgres_backed() {
     // -- Password-change protection: audited failures, then bounded 429;
     //    admin reset clears the throttle (recovery path).
     let (user4_id, user4_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
-    let (_dept_id, dept_email) =
-        make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (_dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
     let dept = login_cookie(srv.addr, &dept_email, PASSWORD).await;
     let cookie4 = login_cookie(srv.addr, &user4_email, PASSWORD).await;
     for i in 0..3 {
@@ -1937,7 +1959,9 @@ async fn login_throttle_postgres_backed() {
             "POST",
             "/api/auth/change-password",
             Some(&cookie4),
-            Some(&json!({"current_password": "wrong-current-x", "new_password": "new-password-123"})),
+            Some(
+                &json!({"current_password": "wrong-current-x", "new_password": "new-password-123"}),
+            ),
         )
         .await;
         expect_status(&r, 401, &format!("wrong current password {i}"));
@@ -1951,7 +1975,10 @@ async fn login_throttle_postgres_backed() {
     )
     .await;
     expect_status(&r, 429, "password-change throttled after max failures");
-    assert!(r.header("retry-after").is_some(), "Retry-After on password-change 429");
+    assert!(
+        r.header("retry-after").is_some(),
+        "Retry-After on password-change 429"
+    );
     let failed_changes: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs \
          WHERE action = 'auth_password_change_failed' AND user_id = $1",
@@ -1960,7 +1987,10 @@ async fn login_throttle_postgres_backed() {
     .fetch_one(&srv.pool)
     .await
     .expect("count failed-change audit rows");
-    assert!(failed_changes >= 3, "failed changes audited: {failed_changes}");
+    assert!(
+        failed_changes >= 3,
+        "failed changes audited: {failed_changes}"
+    );
     let r = http(
         srv.addr,
         "POST",
@@ -2027,7 +2057,10 @@ async fn login_throttle_postgres_backed() {
     .fetch_one(&srv2.pool)
     .await
     .expect("account counter row");
-    assert_eq!(account_failures, 20, "account counter counted every failure");
+    assert_eq!(
+        account_failures, 20,
+        "account counter counted every failure"
+    );
 
     srv2.task.abort();
 }
@@ -2265,12 +2298,14 @@ async fn restricted_runtime_role_privileges() {
     .execute(&pool)
     .await
     .expect("restricted role UPDATE (reset) login_attempts");
-    let del_attempts = sqlx::query(
-        "DELETE FROM login_attempts WHERE subject_key = 'restricted-probe@test.local'",
-    )
-    .execute(&pool)
-    .await;
-    assert!(del_attempts.is_err(), "restricted role must not DELETE login_attempts");
+    let del_attempts =
+        sqlx::query("DELETE FROM login_attempts WHERE subject_key = 'restricted-probe@test.local'")
+            .execute(&pool)
+            .await;
+    assert!(
+        del_attempts.is_err(),
+        "restricted role must not DELETE login_attempts"
+    );
 
     // History modification: denied at the privilege layer.
     let upd =

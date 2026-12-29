@@ -555,12 +555,11 @@ pub async fn set_password(
     }
     // Recovery path: an authorized admin reset also clears the target's
     // login-delay and password-change failure counters.
-    if let Ok(Some(email)) = sqlx::query_scalar::<_, String>(
-        "SELECT email FROM users WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await
+    if let Ok(Some(email)) =
+        sqlx::query_scalar::<_, String>("SELECT email FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await
     {
         state.clear_account_failures(&email).await;
     }
