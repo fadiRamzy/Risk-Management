@@ -38,14 +38,7 @@ impl AppState {
             .login_attempts
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        match guard.get(&key) {
-            Some((count, since))
-                if *count >= LOGIN_MAX_FAILURES && since.elapsed() < LOGIN_WINDOW =>
-            {
-                false
-            }
-            _ => true,
-        }
+        !matches!(guard.get(&key), Some((count, since)) if *count >= LOGIN_MAX_FAILURES && since.elapsed() < LOGIN_WINDOW)
     }
 
     pub fn login_failed(&self, ip: &str, email: &str) {
