@@ -635,7 +635,13 @@ async fn role_matrix_officers() {
         "POST",
         "/api/tickets",
         Some(&cook_a),
-        Some(&json!({})),
+        Some(&json!({
+            "governorate_id": geo.governorate_id,
+            "region_id": geo.region_id,
+            "branch_id": geo.branch1,
+            "customer_name": "محاولة موظف",
+            "assigned_officer_id": officer_a,
+        })),
     )
     .await;
     expect_status(&r, 403, "officer create ticket");

@@ -85,7 +85,10 @@ def main() -> int:
             if key in seen:
                 continue
             seen.add(key)
-            emit(file_, line_, col_, kind, ln)
+            msg = ln
+            if is_panic and i + 1 < len(lines):
+                msg = f"{ln} :: {lines[i + 1][:400]}"
+            emit(file_, line_, col_, kind, msg)
     emit(
         None, None, None, "ci-annotate",
         f"heartbeat: {len(lines)} log lines, {error_lines} error lines found. "
