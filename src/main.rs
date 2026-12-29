@@ -102,15 +102,13 @@ fn boot_migrations_skipped(value: Option<&str>) -> bool {
 async fn verify_migrations_applied(pool: &sqlx::PgPool) {
     let migrator = sqlx::migrate!("./migrations");
     let expected = migrator.iter().count() as i64;
-    let applied: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM _sqlx_migrations WHERE success",
-    )
-    .fetch_one(pool)
-    .await
-    .expect(
-        "cannot read _sqlx_migrations (run `risk-management migrate` \
+    let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE success")
+        .fetch_one(pool)
+        .await
+        .expect(
+            "cannot read _sqlx_migrations (run `risk-management migrate` \
          with migration-owner credentials first)",
-    );
+        );
     assert!(
         applied >= expected,
         "{} migration(s) pending: run `risk-management migrate` with \
@@ -125,13 +123,9 @@ async fn serve() {
         tracing::warn!("COOKIE_SECURE=false: session cookies will be sent over plain HTTP. Set COOKIE_SECURE=true behind HTTPS in production.");
     }
     let pool = connect_pool(&config.database_url).await;
-    if boot_migrations_skipped(
-        std::env::var("RM_SKIP_BOOT_MIGRATIONS").ok().as_deref(),
-    ) {
+    if boot_migrations_skipped(std::env::var("RM_SKIP_BOOT_MIGRATIONS").ok().as_deref()) {
         verify_migrations_applied(&pool).await;
-        tracing::info!(
-            "boot migrations skipped (RM_SKIP_BOOT_MIGRATIONS); applied state verified"
-        );
+        tracing::info!("boot migrations skipped (RM_SKIP_BOOT_MIGRATIONS); applied state verified");
     } else {
         sqlx::migrate!("./migrations")
             .run(&pool)
