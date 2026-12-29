@@ -454,6 +454,7 @@ async function main() {
       page.click('#openReporting'),
     ]);
     reportPage.setDefaultTimeout(20000);
+    await reportPage.waitForFunction(() => typeof window.openExtractModal === 'function', null, { timeout: 15000 });
     // Image-only PDF (no text layer): graceful manual-entry fallback, no OCR.
     await reportPage.evaluate(() => window.openExtractModal('client', null));
     await reportPage.locator('#exFileInput').setInputFiles({
