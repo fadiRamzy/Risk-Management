@@ -355,9 +355,7 @@ fn ticket_json(ticket: &Ticket) -> ApiResult<Value> {
 }
 
 // ---------------------------------------------------------------- health
-pub async fn health(
-    State(state): State<AppState>,
-) -> (axum::http::StatusCode, Json<Value>) {
+pub async fn health(State(state): State<AppState>) -> (axum::http::StatusCode, Json<Value>) {
     let db_ok = sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)
         .await

@@ -179,10 +179,8 @@ impl AppConfig {
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
             token_ttl_hours,
-            cors_origin: validate_cors_origin(
-                &std::env::var("CORS_ORIGIN").unwrap_or_default(),
-            )
-            .expect("invalid CORS_ORIGIN"),
+            cors_origin: validate_cors_origin(&std::env::var("CORS_ORIGIN").unwrap_or_default())
+                .expect("invalid CORS_ORIGIN"),
             trust_proxy_headers: std::env::var("TRUST_PROXY_HEADERS")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
