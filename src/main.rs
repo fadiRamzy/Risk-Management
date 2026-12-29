@@ -100,13 +100,9 @@ fn boot_migrations_skipped(value: Option<&str>) -> bool {
 /// read-only that the migrator step has applied them. Shared by serve() and
 /// create-user so both work under the restricted runtime role.
 async fn apply_migrations_or_verify(pool: &sqlx::PgPool) {
-    if boot_migrations_skipped(
-        std::env::var("RM_SKIP_BOOT_MIGRATIONS").ok().as_deref(),
-    ) {
+    if boot_migrations_skipped(std::env::var("RM_SKIP_BOOT_MIGRATIONS").ok().as_deref()) {
         verify_migrations_applied(pool).await;
-        tracing::info!(
-            "boot migrations skipped (RM_SKIP_BOOT_MIGRATIONS); applied state verified"
-        );
+        tracing::info!("boot migrations skipped (RM_SKIP_BOOT_MIGRATIONS); applied state verified");
     } else {
         sqlx::migrate!("./migrations")
             .run(pool)
