@@ -965,3 +965,75 @@ async fn security_headers_present() {
 
     srv.task.abort();
 }
+
+#[tokio::test]
+async fn duplicate_report_submit_is_idempotent() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED duplicate_report_submit_is_idempotent: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (mgr_id, mgr_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (officer_id, officer_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let geo = make_geo(&srv.pool).await;
+    let mgr = login_cookie(srv.addr, &mgr_email, PASSWORD).await;
+    let off = login_cookie(srv.addr, &officer_email, PASSWORD).await;
+    let (_uuid, code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, officer_id, mgr_id).await;
+    let base = format!("/api/tickets/{code}");
+
+    let payload = json!({
+        "draft_data": {"clientName": "عميل"},
+        "plain_text": "نص التقرير الأول",
+        "html_snapshot": "<p>x</p>"
+    });
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/report/submit"),
+        Some(&off),
+        Some(&payload),
+    )
+    .await;
+    expect_status(&r, 200, "submit v1");
+    assert_eq!(r.json()["version"], 1);
+
+    // Byte-identical resubmission (the wizard submits on both "generate" and
+    // "copy") must return the existing version, not create a phantom v2.
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/report/submit"),
+        Some(&off),
+        Some(&payload),
+    )
+    .await;
+    expect_status(&r, 200, "duplicate submit");
+    assert_eq!(r.json()["version"], 1);
+    assert_eq!(r.json()["duplicate"], true);
+
+    // A genuinely changed report still versions up and supersedes v1.
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/report/submit"),
+        Some(&off),
+        Some(&json!({"plain_text": "نص تقرير مختلف", "html_snapshot": "<p>y</p>"})),
+    )
+    .await;
+    expect_status(&r, 200, "submit changed v2");
+    assert_eq!(r.json()["version"], 2);
+
+    // Exactly one current submitted version exists (the changed one), and the
+    // duplicate submit did not add a row: history is v1 superseded + v2.
+    let r = http(srv.addr, "GET", &format!("{base}/reports"), Some(&mgr), None).await;
+    expect_status(&r, 200, "list reports");
+    let reports = r.json()["reports"].as_array().expect("reports array").clone();
+    assert_eq!(reports.len(), 2, "duplicate submit must not add a version row");
+    let submitted: Vec<_> = reports
+        .iter()
+        .filter(|x| x["status"] == "submitted")
+        .collect();
+    assert_eq!(submitted.len(), 1, "exactly one current submitted version");
+    assert_eq!(submitted[0]["version"], 2);
+
+    srv.task.abort();
+}

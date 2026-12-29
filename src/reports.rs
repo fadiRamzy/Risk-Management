@@ -133,6 +133,49 @@ pub async fn submit_report(
         return Err(ApiError::conflict("ticket is closed"));
     }
 
+    // Idempotent resubmission guard (data integrity): the wizard submits the
+    // same payload on both "generate" and "copy". While the ticket is already
+    // `report_submitted`, a byte-identical resubmission returns the existing
+    // version instead of creating a phantom duplicate. A correction request
+    // moves the ticket to `correction_requested`, so genuine revised
+    // submissions still create a new version.
+    if ticket.status == "report_submitted" {
+        let existing = sqlx::query(
+            "SELECT version, plain_text, draft_data, html_snapshot FROM reports \
+             WHERE ticket_id = $1 AND status = 'submitted' ORDER BY version DESC LIMIT 1",
+        )
+        .bind(ticket_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+        if let Some(row) = existing {
+            let same_text: String = row.try_get("plain_text").map_err(ApiError::from)?;
+            let same_draft: Option<Value> = row.try_get("draft_data").map_err(ApiError::from)?;
+            let same_html: String = row.try_get("html_snapshot").map_err(ApiError::from)?;
+            let version: i32 = row.try_get("version").map_err(ApiError::from)?;
+            if same_text == req.plain_text && same_html == html && same_draft == req.draft_data {
+                tx.commit().await.map_err(ApiError::from)?;
+                let ip = client_ip(&headers, state.config.trust_proxy_headers);
+                let _ = audit::record(
+                    &state.pool,
+                    Some(user.id),
+                    "ticket_report_submit_duplicate_ignored",
+                    "ticket",
+                    &ticket_id.to_string(),
+                    &json!({ "version": version, "source": source }),
+                    &ip,
+                )
+                .await;
+                return Ok(Json(json!({
+                    "ok": true,
+                    "version": version,
+                    "status": "report_submitted",
+                    "duplicate": true
+                })));
+            }
+        }
+    }
+
     let max_version: i32 =
         sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM reports WHERE ticket_id = $1")
             .bind(ticket_id)

@@ -33,6 +33,25 @@ async fn main() {
     serve().await;
 }
 
+/// Graceful shutdown on Ctrl+C (SIGINT) or SIGTERM — Docker/Kubernetes stop
+/// sends SIGTERM, not SIGINT, so handling both avoids dropped in-flight work.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    tracing::info!("shutdown signal received");
+}
+
 async fn connect_pool(database_url: &str) -> sqlx::PgPool {
     sqlx::postgres::PgPoolOptions::new()
         .max_connections(10)
@@ -62,10 +81,7 @@ async fn serve() {
         .unwrap_or_else(|e| panic!("failed to bind {bind_addr}: {e}"));
     tracing::info!("Risk Management listening on {bind_addr}");
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-            tracing::info!("shutdown signal received");
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
 }
