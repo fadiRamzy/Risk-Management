@@ -740,7 +740,7 @@ async function main() {
       await page.fill('#confirmPassword', 'brand-new-password-123');
       await page.click('#changeBtn');
       await page.waitForSelector('#changeError .alert-error');
-      await page.waitForFunction((n) => document.getElementById('changeBtn') && !document.getElementById('changeBtn').disabled, n);
+      await page.waitForFunction(() => !document.getElementById('changeBtn') || !document.getElementById('changeBtn').disabled);
     }
     await page.fill('#currentPassword', PW);
     await page.fill('#newPassword', 'brand-new-password-123');

@@ -2038,7 +2038,7 @@ async fn login_throttle_postgres_backed() {
         expect_status(&resp, 401, "concurrent wrong login");
     }
     let account_ip_failures: i64 = sqlx::query_scalar(
-        "SELECT failures FROM login_attempts \
+        "SELECT failures::bigint FROM login_attempts \
          WHERE subject_type = 'account_ip' AND subject_key = $1",
     )
     .bind(format!("9.9.9.9|{user5_email}"))
@@ -2050,7 +2050,7 @@ async fn login_throttle_postgres_backed() {
         "every concurrent failure counted exactly once"
     );
     let account_failures: i64 = sqlx::query_scalar(
-        "SELECT failures FROM login_attempts \
+        "SELECT failures::bigint FROM login_attempts \
          WHERE subject_type = 'account' AND subject_key = $1",
     )
     .bind(&user5_email)
