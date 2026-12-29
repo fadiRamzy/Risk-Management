@@ -250,10 +250,7 @@ pub async fn list_audit_logs(
          FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE 1 = 1",
     );
     if let Some(actor) = q.user_id {
-        builder
-            .push(" AND a.user_id = ")
-            .push_bind(actor)
-            .push(" ");
+        builder.push(" AND a.user_id = ").push_bind(actor).push(" ");
     }
     if let Some(action) = &action {
         builder
@@ -280,10 +277,7 @@ pub async fn list_audit_logs(
             .push(" ");
     }
     if let Some(to) = q.date_to {
-        builder
-            .push(" AND a.created_at < ")
-            .push_bind(to)
-            .push(" ");
+        builder.push(" AND a.created_at < ").push_bind(to).push(" ");
     }
     if let Some((ts, id)) = cursor {
         builder

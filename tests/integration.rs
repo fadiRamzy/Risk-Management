@@ -1108,8 +1108,7 @@ async fn audit_log_read_access() {
         eprintln!("SKIPPED audit_log_read_access: TEST_DATABASE_URL not set");
         return;
     };
-    let (dept_id, dept_email) =
-        make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
     let (_sup_id, sup_email) = make_user(&srv.pool, "risk_supervisor", "national").await;
     let (_tl_id, tl_email) = make_user(&srv.pool, "risk_team_leader", "national").await;
     let (officer_id, officer_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
@@ -1119,7 +1118,11 @@ async fn audit_log_read_access() {
     let officer = login_cookie(srv.addr, &officer_email, PASSWORD).await;
 
     // Only the Department Manager may read the audit trail (server-side).
-    for (name, cookie) in [("supervisor", &sup), ("team leader", &tl), ("officer", &officer)] {
+    for (name, cookie) in [
+        ("supervisor", &sup),
+        ("team leader", &tl),
+        ("officer", &officer),
+    ] {
         let r = http(srv.addr, "GET", "/api/audit-logs", Some(cookie), None).await;
         expect_status(&r, 403, &format!("{name} blocked from audit log"));
     }
@@ -1127,7 +1130,14 @@ async fn audit_log_read_access() {
     expect_status(&r, 401, "anonymous blocked from audit log");
 
     // Department Manager reads rows; payloads never carry passwords/hashes.
-    let r = http(srv.addr, "GET", "/api/audit-logs?limit=5", Some(&dept), None).await;
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/audit-logs?limit=5",
+        Some(&dept),
+        None,
+    )
+    .await;
     expect_status(&r, 200, "dept manager lists audit logs");
     let body = r.json();
     let logs = body["logs"].as_array().expect("logs array");
@@ -1191,7 +1201,9 @@ async fn audit_log_read_access() {
     let r = http(
         srv.addr,
         "GET",
-        &format!("/api/audit-logs?user_id={dept_id}&from=2000-01-01T00:00:00Z&to=2999-01-01T00:00:00Z"),
+        &format!(
+            "/api/audit-logs?user_id={dept_id}&from=2000-01-01T00:00:00Z&to=2999-01-01T00:00:00Z"
+        ),
         Some(&dept),
         None,
     )
@@ -1209,7 +1221,14 @@ async fn audit_log_read_access() {
     expect_status(&r, 400, "inverted date window rejected");
 
     // Keyset pagination: disjoint pages, stable order, cursor required.
-    let p1 = http(srv.addr, "GET", "/api/audit-logs?limit=2", Some(&dept), None).await;
+    let p1 = http(
+        srv.addr,
+        "GET",
+        "/api/audit-logs?limit=2",
+        Some(&dept),
+        None,
+    )
+    .await;
     expect_status(&p1, 200, "page 1");
     let cursor = p1.json()["next_cursor"]
         .as_str()
@@ -1232,7 +1251,9 @@ async fn audit_log_read_access() {
     expect_status(&p2, 200, "page 2");
     for row in p2.json()["logs"].as_array().expect("logs") {
         assert!(
-            !ids1.iter().any(|id| Some(id.as_str()) == row["id"].as_str()),
+            !ids1
+                .iter()
+                .any(|id| Some(id.as_str()) == row["id"].as_str()),
             "pages must not overlap"
         );
     }
@@ -1245,7 +1266,14 @@ async fn audit_log_read_access() {
     )
     .await;
     expect_status(&r, 400, "invalid cursor rejected");
-    let r = http(srv.addr, "GET", "/api/audit-logs?limit=0", Some(&dept), None).await;
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/audit-logs?limit=0",
+        Some(&dept),
+        None,
+    )
+    .await;
     expect_status(&r, 400, "limit=0 rejected");
 
     // A row whose details contain credential-shaped keys is redacted on read.
