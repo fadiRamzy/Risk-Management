@@ -179,6 +179,9 @@ pub struct AuthUser {
     pub role: Role,
     pub scope_mode: String,
     pub token_version: i32,
+    /// True when an administrator issued the current password and the user
+    /// must change it before accessing any application functionality.
+    pub must_change_password: bool,
 }
 
 impl AuthUser {
@@ -200,6 +203,7 @@ impl AuthUser {
             "scope_mode": self.scope_mode,
             "is_officer": self.is_officer(),
             "is_management": self.is_management(),
+            "must_change_password": self.must_change_password,
         })
     }
 }
@@ -220,8 +224,8 @@ impl FromRequestParts<AppState> for AuthUser {
             .map_err(|_| ApiError::unauthorized("invalid session"))?;
 
         let row = sqlx::query(
-            "SELECT id, email, full_name, role, scope_mode, is_active, token_version \
-             FROM users WHERE id = $1",
+            "SELECT id, email, full_name, role, scope_mode, is_active, token_version, \
+             must_change_password FROM users WHERE id = $1",
         )
         .bind(user_id)
         .fetch_optional(&state.pool)
@@ -237,6 +241,14 @@ impl FromRequestParts<AppState> for AuthUser {
         let role_str: String = row.try_get("role").map_err(ApiError::from)?;
         let role = Role::parse(&role_str).ok_or_else(|| ApiError::internal("corrupt user role"))?;
 
+        let must_change_password: bool =
+            row.try_get("must_change_password").map_err(ApiError::from)?;
+        if must_change_password && !must_change_allows_path(parts.uri.path()) {
+            return Err(ApiError::password_change_required(
+                "password change required before using the platform",
+            ));
+        }
+
         Ok(AuthUser {
             id: user_id,
             email: row.try_get("email").map_err(ApiError::from)?,
@@ -244,8 +256,20 @@ impl FromRequestParts<AppState> for AuthUser {
             role,
             scope_mode: row.try_get("scope_mode").map_err(ApiError::from)?,
             token_version,
+            must_change_password,
         })
     }
+}
+
+/// Paths a must-change-password session may still use: inspect identity,
+/// sign out, or complete the mandatory change. Everything else (including
+/// user administration and all ticket/report functionality) is rejected
+/// server-side by the extractor above.
+pub fn must_change_allows_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/auth/change-password" | "/api/auth/logout" | "/api/auth/me"
+    )
 }
 
 /// Load a user's geographic scopes (used for management visibility checks).
@@ -302,8 +326,8 @@ pub async fn login(
     }
 
     let row = sqlx::query(
-        "SELECT id, email, full_name, password_hash, role, scope_mode, is_active, token_version \
-         FROM users WHERE lower(email) = $1",
+        "SELECT id, email, full_name, password_hash, role, scope_mode, is_active, \
+         token_version, must_change_password FROM users WHERE lower(email) = $1",
     )
     .bind(&email)
     .fetch_optional(&state.pool)
@@ -367,6 +391,9 @@ pub async fn login(
         role,
         scope_mode: row.try_get("scope_mode").map_err(ApiError::from)?,
         token_version,
+        must_change_password: row
+            .try_get("must_change_password")
+            .map_err(ApiError::from)?,
     };
     let mut response = (
         StatusCode::OK,
@@ -437,9 +464,15 @@ pub async fn change_password(
     if !verify_password(&req.current_password, &stored) {
         return Err(ApiError::unauthorized("current password is incorrect"));
     }
+    if req.new_password == req.current_password {
+        return Err(ApiError::bad_request(
+            "new password must be different from the current password",
+        ));
+    }
     let new_hash = hash_password(&req.new_password)?;
     sqlx::query(
-        "UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2",
+        "UPDATE users SET password_hash = $1, token_version = token_version + 1, \
+         must_change_password = FALSE WHERE id = $2",
     )
     .bind(&new_hash)
     .bind(user.id)
@@ -481,6 +514,18 @@ mod tests {
             "correct horse battery staple",
             "not-a-real-hash"
         ));
+    }
+
+    #[test]
+    fn must_change_allowlist_is_exactly_the_completion_paths() {
+        assert!(must_change_allows_path("/api/auth/change-password"));
+        assert!(must_change_allows_path("/api/auth/logout"));
+        assert!(must_change_allows_path("/api/auth/me"));
+        assert!(!must_change_allows_path("/api/tickets"));
+        assert!(!must_change_allows_path("/api/users"));
+        assert!(!must_change_allows_path("/api/auth/change-password/extra"));
+        assert!(!must_change_allows_path("/api/auth/me/"));
+        assert!(!must_change_allows_path(""));
     }
 
     #[test]

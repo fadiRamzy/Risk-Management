@@ -221,8 +221,8 @@ async fn create_user_cli(args: &[String]) {
     let hash = hash_password(password).expect("password hashing failed");
     let mut tx = pool.begin().await.expect("begin transaction");
     let row = sqlx::query(
-        "INSERT INTO users (email, full_name, password_hash, role, scope_mode) \
-         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO users (email, full_name, password_hash, role, scope_mode, must_change_password) \
+         VALUES ($1, $2, $3, $4, $5, TRUE) RETURNING id",
     )
     .bind(&email)
     .bind(name_raw)

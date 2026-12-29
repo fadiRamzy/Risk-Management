@@ -114,13 +114,14 @@ fn basic_user(row: &sqlx::postgres::PgRow, privileged: bool) -> Value {
         "full_name": row.try_get::<String, _>("full_name").unwrap_or_default(),
         "role": row.try_get::<String, _>("role").unwrap_or_default(),
         "scope_mode": row.try_get::<String, _>("scope_mode").unwrap_or_default(),
+        "must_change_password": row.try_get::<bool, _>("must_change_password").unwrap_or(false),
         "is_active": row.try_get::<bool, _>("is_active").unwrap_or(true),
         "phone": if privileged { row.try_get::<String, _>("phone").unwrap_or_default() } else { String::new() },
         "employee_code": if privileged { row.try_get::<String, _>("employee_code").unwrap_or_default() } else { String::new() },
     })
 }
 
-const BASIC_COLS: &str = "id, email, full_name, role, scope_mode, is_active, phone, employee_code";
+const BASIC_COLS: &str = "id, email, full_name, role, scope_mode, is_active, phone, employee_code, must_change_password";
 
 #[derive(Deserialize)]
 pub struct UserListQuery {
@@ -202,8 +203,8 @@ pub async fn create_user(
 
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let row = sqlx::query(
-        "INSERT INTO users (email, full_name, password_hash, role, scope_mode, phone, employee_code, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+        "INSERT INTO users (email, full_name, password_hash, role, scope_mode, phone, employee_code, created_by, must_change_password) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE) RETURNING id",
     )
     .bind(&email)
     .bind(&full_name)
@@ -442,7 +443,8 @@ pub async fn set_password(
     assert_password_policy(&req.password)?;
     let hash = hash_password(&req.password)?;
     let updated = sqlx::query(
-        "UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2",
+        "UPDATE users SET password_hash = $1, token_version = token_version + 1, \
+         must_change_password = TRUE WHERE id = $2",
     )
     .bind(&hash)
     .bind(id)
