@@ -1,0 +1,72 @@
+--- a/index.html (cash@636845c)
++++ b/frontend/reporting/index.html
+@@ -3,7 +3,7 @@
+ <head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+-<script src="access/access-gate.js"></script>
++<script src="risk-bridge.js"></script>
+ <meta name="theme-color" content="#1C5EA8">
+ <meta name="apple-mobile-web-app-capable" content="yes">
+ <meta name="apple-mobile-web-app-status-bar-style" content="default">
+@@ -631,6 +631,8 @@
+     });
+ 
+     localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
++    /* RISK-INTEGRATION: mirror draft to central DB when opened from a ticket. */
++    if (window.RiskBridge) RiskBridge.onDraftLocalSaved(data);
+   } catch (e) { /* تجاهل أي خطأ تخزين (مثل وضع التصفح الخاص) */ }
+ }
+ 
+@@ -1502,6 +1504,8 @@
+   document.getElementById('reportBody').innerHTML = html;
+   document.getElementById('reportMeta').textContent =
+     (D.clientName || 'العميل') + ' — ' + (D.branch || '') + ' — ' + formatDate(D.visitDate);
++  /* RISK-INTEGRATION: persist generated report snapshot centrally. */
++  if (window.RiskBridge) RiskBridge.onReportGenerated();
+ 
+   goToStep(TOTAL_STEPS + 1);
+ }
+@@ -1705,6 +1709,8 @@
+ }
+ 
+ function copyReport() {
++  /* RISK-INTEGRATION: persist submitted report centrally before original copy flow. */
++  if (window.RiskBridge) RiskBridge.onReportCopyRequested();
+   const text = buildPlainText();
+   if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+     navigator.clipboard.write([
+@@ -1772,7 +1778,10 @@
+ document.addEventListener('input', scheduleSaveDraft);
+ document.addEventListener('change', scheduleSaveDraft);
+ 
+-document.addEventListener('DOMContentLoaded', function () {
++document.addEventListener('DOMContentLoaded', async function () {
++  /* RISK-INTEGRATION: when opened from a ticket, load the central draft into the
++     original local draft slot first; original restore flow below is unchanged. */
++  if (window.RiskBridge && RiskBridge.prepareInitialDraft) { try { await RiskBridge.prepareInitialDraft(); } catch (e) {} }
+   const restored = loadDraft();
+   if (restored) {
+     goToStep((restored.currentStep && restored.currentStep >= 1) ? restored.currentStep : 1);
+--- a/iscore/index.html (cash@636845c)
++++ b/frontend/reporting/iscore/index.html
+@@ -3,7 +3,7 @@
+ <head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+-<script src="../access/access-gate.js"></script>
++<script src="../risk-bridge.js"></script>
+ <title>أكواد الاستعلامات الائتمانية — إدارة المخاطر | كاش للتمويل متناهي الصغر</title>
+ <meta name="description" content="نظام مرجعي داخلي للبحث الفوري عن أكواد الاستعلام الائتماني للبنوك والشركات والمؤسسات المالية.">
+ <meta name="theme-color" content="#0b1f3a">
+--- a/iscore/tools/extractor.html (cash@636845c)
++++ b/frontend/reporting/iscore/tools/extractor.html
+@@ -3,7 +3,7 @@
+ <head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+-<script src="../../access/access-gate.js"></script>
++<script src="../../risk-bridge.js"></script>
+ <title>تحليل تقرير آيسكور — أكواد الاستعلامات الائتمانية</title>
+ <meta name="theme-color" content="#0b1f3a">
+ <link rel="icon" href="../assets/icons/icon-192.png">

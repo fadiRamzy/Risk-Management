@@ -1,0 +1,12 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Secrets & local config — never commit real credentials or customer data
+.env
+.env.*
+!.env.example
+
+# Misc
+*.log
+.DS_Store

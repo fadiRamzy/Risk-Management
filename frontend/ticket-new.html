@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1C5EA8">
+<title>إنشاء تذكرة — نظام إدارة المخاطر</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <div class="brand">
+    <span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+    <div><div class="brand-title">نظام إدارة المخاطر</div><div class="brand-sub">منصة مركزية — جميع المحافظات والفروع</div></div>
+  </div>
+  <nav class="main-nav">
+    <a href="/index.html" id="navHome">التذاكر واللوحة</a>
+    <a href="/ticket-new.html" id="navNewTicket" class="active hidden">إنشاء تذكرة</a>
+    <a href="/geo.html" id="navGeo" class="hidden">الهيكل الجغرافي</a>
+    <a href="/users.html" id="navUsers" class="hidden">المستخدمون</a>
+  </nav>
+  <div class="user-box"><span id="headerUserName"></span><button class="btn btn-ghost btn-sm" id="logoutBtn" type="button">تسجيل الخروج</button></div>
+</div></header>
+
+<div class="container">
+  <div id="apiNotice"></div>
+  <div id="formNotice"></div>
+  <h1 class="page-title">إنشاء تذكرة زيارة جديدة</h1>
+  <p class="page-sub">تُحفظ التذكرة مرة واحدة في القاعدة المركزية وتظهر فوراً في حساب الموظف المسؤول.</p>
+
+  <div class="card hidden" id="createCard">
+    <div class="card-body">
+      <form id="createForm">
+        <div class="form-grid">
+          <div class="form-group"><label class="flabel">المحافظة *</label><select id="gov" required><option value="">اختر المحافظة</option></select></div>
+          <div class="form-group"><label class="flabel">المنطقة</label><select id="region"><option value="">بدون منطقة محددة</option></select></div>
+          <div class="form-group"><label class="flabel">الفرع *</label><select id="branch" required><option value="">اختر الفرع</option></select></div>
+          <div class="form-group"><label class="flabel">الموظف المسؤول عن الزيارة *</label><select id="officer" required><option value="">اختر الموظف</option></select></div>
+          <div class="form-group"><label class="flabel">المدير المسؤول</label><select id="manager"><option value="">أنا (منشئ التذكرة)</option></select></div>
+          <div class="form-group"><label class="flabel">تاريخ الزيارة المجدول</label><input type="date" id="visitDate"></div>
+          <div class="form-group"><label class="flabel">سبب الجدولة</label><input type="text" id="scheduleReason" placeholder="اختياري"></div>
+
+          <div class="form-group"><label class="flabel">اسم العميل *</label><input type="text" id="customerName" required placeholder="الاسم رباعياً"></div>
+          <div class="form-group"><label class="flabel">هاتف العميل</label><input type="text" id="customerPhone" dir="ltr" style="text-align:left"></div>
+          <div class="form-group"><label class="flabel">اسم الضامن (ملخص)</label><input type="text" id="guarantorName"></div>
+          <div class="form-group"><label class="flabel">صلة القرابة بالضامن</label><input type="text" id="guarantorRelation" placeholder="مثال: زوجة، أخ، شريك"></div>
+
+          <div class="form-group"><label class="flabel">نوع التمويل</label><input type="text" id="financingType" placeholder="مثال: تمويل نشاط تجاري"></div>
+          <div class="form-group"><label class="flabel">رقم الطلب</label><input type="text" id="applicationNo"></div>
+          <div class="form-group"><label class="flabel">مبلغ الطلب (جنيه)</label><input type="text" id="applicationAmount" dir="ltr" style="text-align:left" placeholder="150000"></div>
+          <div class="form-group"><label class="flabel">الغرض من التمويل</label><input type="text" id="financePurpose"></div>
+          <div class="form-group form-full"><label class="flabel">تعليق الاستعلام الائتماني (اختياري)</label><textarea id="creditComment" rows="3"></textarea></div>
+        </div>
+        <div class="actions-row">
+          <button class="btn btn-primary" type="submit" id="submitBtn">إنشاء التذكرة وتعيين الموظف</button>
+          <a class="btn btn-ghost" href="/index.html">إلغاء</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+  function fillOptions(sel, items, labelFn) {
+    items.forEach(function (it) {
+      var o = document.createElement('option');
+      o.value = it.id; o.textContent = labelFn(it);
+      sel.appendChild(o);
+    });
+  }
+
+  function loadRegions() {
+    var gov = document.getElementById('gov').value;
+    var regionSel = document.getElementById('region');
+    var branchSel = document.getElementById('branch');
+    regionSel.innerHTML = '<option value="">بدون منطقة محددة</option>';
+    branchSel.innerHTML = '<option value="">اختر الفرع</option>';
+    if (!gov) return;
+    RM.api('/api/regions?governorate_id=' + encodeURIComponent(gov)).then(function (r) {
+      fillOptions(regionSel, r.regions || [], function (x) { return x.name_ar; });
+    }).catch(function () {});
+    loadBranches();
+  }
+
+  function loadBranches() {
+    var gov = document.getElementById('gov').value;
+    var region = document.getElementById('region').value;
+    var branchSel = document.getElementById('branch');
+    branchSel.innerHTML = '<option value="">اختر الفرع</option>';
+    if (!gov) return;
+    var url = '/api/branches?governorate_id=' + encodeURIComponent(gov) + (region ? '&region_id=' + encodeURIComponent(region) : '');
+    RM.api(url).then(function (r) {
+      fillOptions(branchSel, r.branches || [], function (b) { return b.name_ar + (b.region_name ? ' — ' + b.region_name : ''); });
+    }).catch(function () {});
+  }
+
+  RM.requireSession().then(function (me) {
+    if (!me.is_management) {
+      document.getElementById('formNotice').innerHTML = '<div class="alert alert-error">إنشاء التذاكر متاح لأدوار الإدارة فقط. حسابك كموظف مخاطر يعرض التذاكر المسندة إليك في اللوحة الرئيسية.</div>';
+      return;
+    }
+    document.getElementById('createCard').classList.remove('hidden');
+
+    RM.api('/api/governorates').then(function (r) {
+      fillOptions(document.getElementById('gov'), r.governorates || [], function (g) { return g.name_ar; });
+    }).catch(function (e) { RM.showError(e); });
+
+    RM.api('/api/users?role=risk_officer').then(function (r1) {
+      return RM.api('/api/users?role=senior_risk_officer').then(function (r2) {
+        fillOptions(document.getElementById('officer'), (r1.users || []).concat(r2.users || []), function (u) {
+          return u.full_name + ' — ' + RM.roleLabel(u.role);
+        });
+      });
+    }).catch(function () {});
+
+    var mgrRoles = ['risk_team_leader', 'risk_supervisor', 'risk_area_manager', 'risk_department_manager'];
+    var chain = Promise.resolve();
+    mgrRoles.forEach(function (role) {
+      chain = chain.then(function () {
+        return RM.api('/api/users?role=' + role).then(function (r) {
+          fillOptions(document.getElementById('manager'), r.users || [], function (u) {
+            return u.full_name + ' — ' + RM.roleLabel(u.role);
+          });
+        }).catch(function () {});
+      });
+    });
+
+    document.getElementById('gov').addEventListener('change', loadRegions);
+    document.getElementById('region').addEventListener('change', loadBranches);
+
+    document.getElementById('createForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var btn = document.getElementById('submitBtn');
+      btn.disabled = true;
+      var amtRaw = document.getElementById('applicationAmount').value.trim();
+      var body = {
+        governorate_id: document.getElementById('gov').value,
+        region_id: document.getElementById('region').value || null,
+        branch_id: document.getElementById('branch').value,
+        customer_name: document.getElementById('customerName').value,
+        customer_phone: document.getElementById('customerPhone').value,
+        financing_type: document.getElementById('financingType').value,
+        application_no: document.getElementById('applicationNo').value,
+        application_amount: amtRaw ? amtRaw : null,
+        finance_purpose: document.getElementById('financePurpose').value,
+        assigned_officer_id: document.getElementById('officer').value,
+        responsible_manager_id: document.getElementById('manager').value || null,
+        scheduled_visit_date: document.getElementById('visitDate').value || null,
+        schedule_reason: document.getElementById('scheduleReason').value,
+        credit_report_comment: document.getElementById('creditComment').value,
+        guarantor_details: {
+          name: document.getElementById('guarantorName').value,
+          relation: document.getElementById('guarantorRelation').value,
+        },
+      };
+      RM.postJson('/api/tickets', body).then(function (t) {
+        location.href = '/ticket.html?id=' + encodeURIComponent(t.public_code);
+      }).catch(function (e) {
+        btn.disabled = false;
+        document.getElementById('formNotice').innerHTML = '<div class="alert alert-error">' + RM.esc(e.message || 'تعذّر إنشاء التذكرة') + '</div>';
+      });
+    });
+  }).catch(function () {});
+</script>
+</body>
+</html>

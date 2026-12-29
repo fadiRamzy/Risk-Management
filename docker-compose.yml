@@ -1,0 +1,37 @@
+# Central PostgreSQL for local development / single-host deployment.
+# Production must additionally provide: TLS to the app, automated backups/PITR,
+# restricted network access to the DB, and secrets from a secrets manager.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: risk_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}
+      POSTGRES_DB: risk_management
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - risk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U risk_app -d risk_management"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional: build & run the Rust app (requires the project Dockerfile).
+  # app:
+  #   build: .
+  #   depends_on:
+  #     db:
+  #       condition: service_healthy
+  #   environment:
+  #     DATABASE_URL: postgres://risk_app:${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}@db:5432/risk_management
+  #     JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+  #     COOKIE_SECURE: "true"
+  #     BIND_ADDR: 0.0.0.0:8080
+  #     FRONTEND_DIR: /app/frontend
+  #   ports:
+  #     - "8080:8080"
+
+volumes:
+  risk_pgdata:

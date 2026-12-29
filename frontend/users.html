@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#1C5EA8">
+<title>المستخدمون — نظام إدارة المخاطر</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <div class="brand">
+    <span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+    <div><div class="brand-title">نظام إدارة المخاطر</div><div class="brand-sub">منصة مركزية — جميع المحافظات والفروع</div></div>
+  </div>
+  <nav class="main-nav">
+    <a href="/index.html" id="navHome">التذاكر واللوحة</a>
+    <a href="/ticket-new.html" id="navNewTicket" class="hidden">إنشاء تذكرة</a>
+    <a href="/geo.html" id="navGeo" class="hidden">الهيكل الجغرافي</a>
+    <a href="/users.html" id="navUsers" class="active hidden">المستخدمون</a>
+  </nav>
+  <div class="user-box"><span id="headerUserName"></span><button class="btn btn-ghost btn-sm" id="logoutBtn" type="button">تسجيل الخروج</button></div>
+</div></header>
+
+<div class="container">
+  <div id="apiNotice"></div>
+  <div id="pageNotice"></div>
+  <h1 class="page-title">إدارة المستخدمين</h1>
+  <p class="page-sub">الحسابات تُنشأ هنا من مدير إدارة المخاطر. الدخول بالبريد الإلكتروني وكلمة مرور مشفرة (Argon2) — بدون أي تكامل بريدي.</p>
+
+  <div id="adminContent" class="hidden">
+    <div class="card">
+      <div class="card-head">إنشاء مستخدم جديد</div>
+      <div class="card-body">
+        <form id="createUserForm">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">البريد الإلكتروني (اسم المستخدم) *</label><input type="email" id="cuEmail" dir="ltr" style="text-align:left" required placeholder="name@cash-eg.org"></div>
+            <div class="form-group"><label class="flabel">الاسم بالكامل *</label><input type="text" id="cuName" required></div>
+            <div class="form-group"><label class="flabel">كلمة المرور المؤقتة *</label><input type="password" id="cuPassword" required autocomplete="new-password"></div>
+            <div class="form-group"><label class="flabel">الدور *</label>
+              <select id="cuRole">
+                <option value="risk_officer">مسؤول مخاطر</option>
+                <option value="senior_risk_officer">مسؤول مخاطر أول</option>
+                <option value="risk_team_leader">قائد فريق المخاطر</option>
+                <option value="risk_supervisor">مشرف مخاطر</option>
+                <option value="risk_area_manager">مدير منطقة مخاطر</option>
+                <option value="risk_department_manager">مدير إدارة المخاطر</option>
+              </select></div>
+            <div class="form-group"><label class="flabel">نطاق الرؤية الجغرافية</label>
+              <select id="cuScopeMode">
+                <option value="scoped">محدد جغرافياً (حسب النطاقات بالأسفل)</option>
+                <option value="national">وطني — كل المحافظات</option>
+              </select></div>
+            <div class="form-group"><label class="flabel">الهاتف</label><input type="text" id="cuPhone" dir="ltr" style="text-align:left"></div>
+            <div class="form-group"><label class="flabel">الكود الوظيفي</label><input type="text" id="cuCode"></div>
+          </div>
+          <div id="cuScopes"></div>
+          <div class="actions-row"><button class="btn btn-primary" type="submit">إنشاء الحساب</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">كل المستخدمين <span style="color:var(--muted);font-weight:400;font-size:12px">(اضغط على مستخدم للتعديل)</span></div>
+      <div class="table-wrap"><table class="grid">
+        <thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>الدور</th><th>النطاق</th><th>الحالة</th></tr></thead>
+        <tbody id="usersBody"></tbody>
+      </table></div>
+    </div>
+
+    <div class="card hidden" id="editCard">
+      <div class="card-head">تعديل المستخدم — <span id="editName"></span></div>
+      <div class="card-body">
+        <form id="editUserForm">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">الاسم بالكامل</label><input type="text" id="euName"></div>
+            <div class="form-group"><label class="flabel">الدور</label>
+              <select id="euRole">
+                <option value="risk_officer">مسؤول مخاطر</option>
+                <option value="senior_risk_officer">مسؤول مخاطر أول</option>
+                <option value="risk_team_leader">قائد فريق المخاطر</option>
+                <option value="risk_supervisor">مشرف مخاطر</option>
+                <option value="risk_area_manager">مدير منطقة مخاطر</option>
+                <option value="risk_department_manager">مدير إدارة المخاطر</option>
+              </select></div>
+            <div class="form-group"><label class="flabel">نطاق الرؤية الجغرافية</label>
+              <select id="euScopeMode">
+                <option value="scoped">محدد جغرافياً</option>
+                <option value="national">وطني — كل المحافظات</option>
+              </select></div>
+            <div class="form-group"><label class="flabel">الهاتف</label><input type="text" id="euPhone" dir="ltr" style="text-align:left"></div>
+            <div class="form-group"><label class="flabel">الكود الوظيفي</label><input type="text" id="euCode"></div>
+            <div class="form-group"><label class="flabel">الحساب مفعّل</label>
+              <select id="euActive"><option value="true">مفعّل</option><option value="false">معطّل (يُلغى دخوله فوراً)</option></select></div>
+          </div>
+          <div id="euScopes"></div>
+          <div class="actions-row"><button class="btn btn-primary" type="submit">حفظ التعديلات</button></div>
+        </form>
+        <form id="resetPwForm" style="margin-top:20px">
+          <div class="form-grid">
+            <div class="form-group"><label class="flabel">كلمة مرور مؤقتة جديدة</label><input type="password" id="rpPassword" autocomplete="new-password"></div>
+          </div>
+          <div class="actions-row"><button class="btn btn-ghost" type="submit">تعيين كلمة المرور (وإلغاء جلسات المستخدم)</button></div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+  var govs = [], editingId = null;
+
+  function notice(msg, ok) {
+    document.getElementById('pageNotice').innerHTML =
+      '<div class="alert ' + (ok ? 'alert-ok' : 'alert-error') + '">' + RM.esc(msg) + '</div>';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // Reusable geography-scope builder (governorate required; region/branch optional wildcards).
+  function makeScopeBuilder(hostId) {
+    var host = document.getElementById(hostId);
+    host.innerHTML =
+      '<div style="margin-top:18px"><label class="flabel">النطاقات الجغرافية للإدارة (اتركها فارغة للمحافظة كاملة / المنطقة / الفرع حسب الاختيار)</label></div>' +
+      '<div class="filters" style="margin-top:8px">' +
+      '<div class="form-group"><label class="flabel">محافظة</label><select class="sb-gov"><option value="">اختر</option></select></div>' +
+      '<div class="form-group"><label class="flabel">منطقة (اختياري)</label><select class="sb-region"><option value="">كل المحافظة</option></select></div>' +
+      '<div class="form-group"><label class="flabel">فرع (اختياري)</label><select class="sb-branch"><option value="">كل المنطقة</option></select></div>' +
+      '<button type="button" class="btn btn-ghost btn-sm sb-add">+ إضافة نطاق</button></div>' +
+      '<div class="sb-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"></div>';
+
+    var govSel = host.querySelector('.sb-gov');
+    var regionSel = host.querySelector('.sb-region');
+    var branchSel = host.querySelector('.sb-branch');
+    var listEl = host.querySelector('.sb-list');
+    var scopes = [];
+
+    govs.forEach(function (g) {
+      var o = document.createElement('option'); o.value = g.id; o.textContent = g.name_ar; govSel.appendChild(o);
+    });
+
+    function fill(sel, items, label) {
+      items.forEach(function (it) { var o = document.createElement('option'); o.value = it.id; o.textContent = label(it); sel.appendChild(o); });
+    }
+
+    function renderList() {
+      listEl.innerHTML = '';
+      scopes.forEach(function (s, i) {
+        var gov = govs.find(function (g) { return g.id === s.governorate_id; });
+        var label = gov ? gov.name_ar : s.governorate_id;
+        var chip = document.createElement('span');
+        chip.className = 'badge';
+        chip.innerHTML = RM.esc(label) + (s.region_id ? ' / منطقة محددة' : '') + (s.branch_id ? ' / فرع محدد' : '') +
+          ' <button type="button" style="border:0;background:none;cursor:pointer;color:inherit;font-weight:700" title="حذف">✕</button>';
+        chip.querySelector('button').addEventListener('click', function () { scopes.splice(i, 1); renderList(); });
+        listEl.appendChild(chip);
+      });
+    }
+
+    govSel.addEventListener('change', function () {
+      regionSel.innerHTML = '<option value="">كل المحافظة</option>';
+      branchSel.innerHTML = '<option value="">كل المنطقة</option>';
+      if (!govSel.value) return;
+      RM.api('/api/regions?governorate_id=' + encodeURIComponent(govSel.value)).then(function (r) {
+        fill(regionSel, r.regions || [], function (x) { return x.name_ar; });
+      }).catch(function () {});
+      RM.api('/api/branches?governorate_id=' + encodeURIComponent(govSel.value)).then(function (r) {
+        fill(branchSel, r.branches || [], function (b) { return b.name_ar; });
+      }).catch(function () {});
+    });
+
+    host.querySelector('.sb-add').addEventListener('click', function () {
+      if (!govSel.value) { alert('اختر المحافظة أولاً'); return; }
+      scopes.push({
+        governorate_id: govSel.value,
+        region_id: regionSel.value || null,
+        branch_id: branchSel.value || null,
+      });
+      renderList();
+    });
+
+    return {
+      getScopes: function () { return scopes; },
+      setScopes: function (next) { scopes = (next || []).slice(); renderList(); },
+    };
+  }
+
+  var createScopes, editScopes;
+
+  function loadUsers() {
+    RM.api('/api/users').then(function (res) {
+      var body = document.getElementById('usersBody');
+      body.innerHTML = '';
+      (res.users || []).forEach(function (u) {
+        var tr = document.createElement('tr');
+        tr.className = 'clickable';
+        tr.innerHTML =
+          '<td><b>' + RM.esc(u.full_name) + '</b></td>' +
+          '<td dir="ltr" style="text-align:right">' + RM.esc(u.email) + '</td>' +
+          '<td>' + RM.esc(RM.roleLabel(u.role)) + '</td>' +
+          '<td>' + (u.scope_mode === 'national' ? '<span class="badge green">وطني</span>' : '<span class="badge">جغرافي محدد</span>') + '</td>' +
+          '<td>' + (u.is_active ? '<span class="badge green">مفعّل</span>' : '<span class="badge red">معطّل</span>') + '</td>';
+        tr.addEventListener('click', function () { openEdit(u); });
+        body.appendChild(tr);
+      });
+    }).catch(function (e) { RM.showError(e); });
+  }
+
+  function openEdit(u) {
+    editingId = u.id;
+    document.getElementById('editCard').classList.remove('hidden');
+    document.getElementById('editName').textContent = u.full_name;
+    document.getElementById('euName').value = u.full_name;
+    document.getElementById('euRole').value = u.role;
+    document.getElementById('euScopeMode').value = u.scope_mode;
+    document.getElementById('euPhone').value = u.phone || '';
+    document.getElementById('euCode').value = u.employee_code || '';
+    document.getElementById('euActive').value = u.is_active ? 'true' : 'false';
+    RM.api('/api/users/' + encodeURIComponent(u.id)).then(function (full) {
+      editScopes.setScopes(full.scopes || []);
+    }).catch(function () { editScopes.setScopes([]); });
+    document.getElementById('editCard').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  RM.requireSession().then(function (me) {
+    if (me.role !== 'risk_department_manager') {
+      document.getElementById('pageNotice').innerHTML =
+        '<div class="alert alert-error">إدارة حسابات المستخدمين متاحة لمدير إدارة المخاطر فقط.</div>';
+      return;
+    }
+    document.getElementById('adminContent').classList.remove('hidden');
+    RM.api('/api/governorates').then(function (res) {
+      govs = res.governorates || [];
+      createScopes = makeScopeBuilder('cuScopes');
+      editScopes = makeScopeBuilder('euScopes');
+      loadUsers();
+    }).catch(function (e) { RM.showError(e); });
+
+    document.getElementById('createUserForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var scopeMode = document.getElementById('cuScopeMode').value;
+      RM.postJson('/api/users', {
+        email: document.getElementById('cuEmail').value,
+        full_name: document.getElementById('cuName').value,
+        password: document.getElementById('cuPassword').value,
+        role: document.getElementById('cuRole').value,
+        scope_mode: scopeMode,
+        phone: document.getElementById('cuPhone').value,
+        employee_code: document.getElementById('cuCode').value,
+        scopes: scopeMode === 'national' ? [] : createScopes.getScopes(),
+      }).then(function () {
+        notice('تم إنشاء الحساب بنجاح.', true);
+        ev.target.reset();
+        createScopes.setScopes([]);
+        loadUsers();
+      }).catch(function (e) { notice(e.message || 'تعذّر إنشاء الحساب', false); });
+    });
+
+    document.getElementById('editUserForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (!editingId) return;
+      RM.patchJson('/api/users/' + encodeURIComponent(editingId), {
+        full_name: document.getElementById('euName').value,
+        role: document.getElementById('euRole').value,
+        scope_mode: document.getElementById('euScopeMode').value,
+        phone: document.getElementById('euPhone').value,
+        employee_code: document.getElementById('euCode').value,
+        is_active: document.getElementById('euActive').value === 'true',
+        scopes: document.getElementById('euScopeMode').value === 'national' ? [] : editScopes.getScopes(),
+      }).then(function () {
+        notice('تم حفظ تعديلات المستخدم. أي تغيير في الدور أو النطاق أو الحالة يُبطل جلسات دخوله الحالية.', true);
+        loadUsers();
+      }).catch(function (e) { notice(e.message || 'تعذّر حفظ التعديلات', false); });
+    });
+
+    document.getElementById('resetPwForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (!editingId) return;
+      RM.postJson('/api/users/' + encodeURIComponent(editingId) + '/password', {
+        password: document.getElementById('rpPassword').value,
+      }).then(function () {
+        notice('تم تعيين كلمة مرور مؤقتة جديدة وإبطال جلسات المستخدم.', true);
+        ev.target.reset();
+      }).catch(function (e) { notice(e.message || 'تعذّر تعيين كلمة المرور', false); });
+    });
+  }).catch(function () {});
+</script>
+</body>
+</html>
