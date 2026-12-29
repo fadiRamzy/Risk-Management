@@ -1051,3 +1051,29 @@ async fn duplicate_report_submit_is_idempotent() {
 
     srv.task.abort();
 }
+
+#[tokio::test]
+async fn history_tables_reject_delete() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED history_tables_reject_delete: TEST_DATABASE_URL not set");
+        return;
+    };
+    // A login writes an audit_logs row; the DELETE guard (migration 000004)
+    // must reject its deletion even for the privileged test connection.
+    let (_id, email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let _cookie = login_cookie(srv.addr, &email, PASSWORD).await;
+    let res = sqlx::query(
+        "DELETE FROM audit_logs \
+         WHERE id = (SELECT id FROM audit_logs ORDER BY created_at DESC LIMIT 1)",
+    )
+    .execute(&srv.pool)
+    .await;
+    assert!(res.is_err(), "audit_logs must reject DELETE");
+    let msg = format!("{:?}", res.unwrap_err());
+    assert!(
+        msg.contains("append-only"),
+        "expected append-only guard error, got: {msg}"
+    );
+
+    srv.task.abort();
+}

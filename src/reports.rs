@@ -162,7 +162,7 @@ pub async fn submit_report(
                     "ticket_report_submit_duplicate_ignored",
                     "ticket",
                     &ticket_id.to_string(),
-                    &json!({ "version": version, "source": source }),
+                    json!({ "version": version, "source": source }),
                     &ip,
                 )
                 .await;

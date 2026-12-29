@@ -1,9 +1,12 @@
 # Central PostgreSQL for local development / single-host deployment.
 # Production must additionally provide: TLS to the app, automated backups/PITR,
 # restricted network access to the DB, and secrets from a secrets manager.
+# See docs/DEPLOYMENT.md for the full production runbook (including
+# scripts/backup.sh and scripts/restore-check.sh).
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: risk_app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}
