@@ -293,8 +293,8 @@
         sel.appendChild(o);
       });
     }
-    RM.api('/api/users?role=risk_officer').then(function (r1) {
-      return RM.api('/api/users?role=senior_risk_officer').then(function (r2) {
+    RM.api('/api/users?role=risk_officer&limit=500').then(function (r1) {
+      return RM.api('/api/users?role=senior_risk_officer&limit=500').then(function (r2) {
         addUsers(officerSel, (r1.users || []).concat(r2.users || []));
         officerSel.value = t.assigned_officer_id;
       });
@@ -303,7 +303,7 @@
     var chain = Promise.resolve();
     mgrRoles.forEach(function (role) {
       chain = chain.then(function () {
-        return RM.api('/api/users?role=' + role).then(function (r) { addUsers(managerSel, r.users || []); }).catch(function () {});
+        return RM.api('/api/users?role=' + role + '&limit=500').then(function (r) { addUsers(managerSel, r.users || []); }).catch(function () {});
       });
     });
     chain.then(function () { managerSel.value = t.responsible_manager_id; });

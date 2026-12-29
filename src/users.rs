@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    auth::{assert_password_policy, hash_password, validate_email, AuthUser},
-    authz::{GeoScope, Role},
+    auth::{assert_password_policy, hash_password, load_user_scopes, validate_email, AuthUser},
+    authz::{scope_lists_overlap, GeoScope, Role},
     error::{ApiError, ApiResult},
     geo::{opt_text, req_text, require_department_manager},
     state::{client_ip, AppState},
@@ -127,6 +127,57 @@ const BASIC_COLS: &str =
 #[derive(Deserialize)]
 pub struct UserListQuery {
     pub role: Option<String>,
+    /// Case-insensitive substring match on full name or email.
+    pub search: Option<String>,
+    /// Page size (default 100, clamped to 1..=500).
+    pub limit: Option<i64>,
+    /// Rows to skip (default 0).
+    pub offset: Option<i64>,
+}
+
+/// Push the server-side directory filters shared by the page and count
+/// queries. Visibility: Department Managers and national-scope managers see
+/// every user; a geographically scoped manager sees only themself and users
+/// whose `user_scopes` overlap theirs. National-scope target users have no
+/// scope rows, so they never overlap and stay visible only to
+/// Department/national viewers. The EXISTS clause mirrors
+/// `authz::scopes_overlap` exactly.
+fn push_directory_filters(
+    builder: &mut sqlx::QueryBuilder<'_, sqlx::Postgres>,
+    viewer: &AuthUser,
+    role: Option<Role>,
+    search: &Option<String>,
+) {
+    if !viewer.role.can_administer_users() && !viewer.is_national() {
+        builder
+            .push(" AND (id = ")
+            .push_bind(viewer.id)
+            .push(
+                " OR (scope_mode = 'scoped' AND EXISTS (\
+                 SELECT 1 FROM user_scopes vs \
+                 JOIN user_scopes ts \
+                   ON ts.governorate_id = vs.governorate_id \
+                   AND (ts.region_id IS NULL OR vs.region_id IS NULL OR ts.region_id = vs.region_id) \
+                   AND (ts.branch_id IS NULL OR vs.branch_id IS NULL OR ts.branch_id = vs.branch_id) \
+                 WHERE vs.user_id = ",
+            )
+            .push_bind(viewer.id)
+            .push(" AND ts.user_id = users.id))) ");
+    }
+    if let Some(role) = role {
+        builder
+            .push(" AND role = ")
+            .push_bind(role.as_str())
+            .push(" ");
+    }
+    if let Some(term) = search {
+        builder
+            .push(" AND (lower(full_name) LIKE ")
+            .push_bind(term.clone())
+            .push(" ESCAPE '\\' OR lower(email) LIKE ")
+            .push_bind(term.clone())
+            .push(" ESCAPE '\\') ");
+    }
 }
 
 pub async fn list_users(
@@ -139,16 +190,46 @@ pub async fn list_users(
             "the user directory is available to management roles",
         ));
     }
+    let role = match &q.role {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            Role::parse(raw.trim()).ok_or_else(|| ApiError::bad_request("invalid role filter"))?,
+        ),
+        _ => None,
+    };
+    let search = q.search.as_ref().and_then(|raw| {
+        let term = raw.trim().to_lowercase();
+        if term.is_empty() {
+            None
+        } else {
+            // Escape LIKE metacharacters so the term stays a plain substring.
+            let escaped = term
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            Some(format!("%{escaped}%"))
+        }
+    });
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let offset = q.offset.unwrap_or(0).max(0);
+
+    let mut count_builder =
+        sqlx::QueryBuilder::new("SELECT count(*) AS total FROM users WHERE 1 = 1");
+    push_directory_filters(&mut count_builder, &user, role, &search);
+    let count_row = count_builder
+        .build()
+        .fetch_one(&state.pool)
+        .await
+        .map_err(ApiError::from)?;
+    let total: i64 = count_row.try_get("total").map_err(ApiError::from)?;
+
     let mut builder =
         sqlx::QueryBuilder::new(format!("SELECT {BASIC_COLS} FROM users WHERE 1 = 1"));
-    if let Some(role) = &q.role {
-        let role = Role::parse(role).ok_or_else(|| ApiError::bad_request("invalid role filter"))?;
-        builder
-            .push(" AND role = ")
-            .push_bind(role.as_str())
-            .push(" ");
-    }
-    builder.push(" ORDER BY full_name");
+    push_directory_filters(&mut builder, &user, role, &search);
+    builder
+        .push(" ORDER BY full_name, id LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
     let rows = builder
         .build()
         .fetch_all(&state.pool)
@@ -156,7 +237,9 @@ pub async fn list_users(
         .map_err(ApiError::from)?;
     let privileged = user.role.can_administer_users();
     let items: Vec<Value> = rows.iter().map(|r| basic_user(r, privileged)).collect();
-    Ok(Json(json!({ "users": items })))
+    Ok(Json(
+        json!({ "users": items, "total": total, "limit": limit, "offset": offset }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -261,6 +344,21 @@ pub async fn get_user(
         .await
         .map_err(ApiError::from)?
         .ok_or_else(|| ApiError::not_found("user not found"))?;
+    // Geographically scoped managers may only view users whose scopes overlap
+    // theirs. Out-of-scope profiles are indistinguishable from missing ones
+    // (404), so existence is never leaked. Scopes are reloaded per request,
+    // so administrative scope changes apply immediately without re-login.
+    if !is_self && !is_dept_manager && !user.is_national() {
+        let target_scope_mode: String = row.try_get("scope_mode").map_err(ApiError::from)?;
+        let visible = target_scope_mode == "scoped" && {
+            let viewer_scopes = load_user_scopes(&state.pool, user.id).await?;
+            let target_scopes = load_user_scopes(&state.pool, id).await?;
+            scope_lists_overlap(&viewer_scopes, &target_scopes)
+        };
+        if !visible {
+            return Err(ApiError::not_found("user not found"));
+        }
+    }
     let mut out = basic_user(&row, is_self || is_dept_manager);
     if is_self || is_dept_manager {
         let scope_rows = sqlx::query(

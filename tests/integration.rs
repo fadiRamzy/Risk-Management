@@ -158,6 +158,27 @@ async fn make_user(pool: &PgPool, role: &str, scope_mode: &str) -> (Uuid, String
     (id, email)
 }
 
+/// Insert one geographic scope row for a user (test seeding helper).
+async fn add_scope(
+    pool: &PgPool,
+    user_id: Uuid,
+    governorate_id: Uuid,
+    region_id: Option<Uuid>,
+    branch_id: Option<Uuid>,
+) {
+    sqlx::query(
+        "INSERT INTO user_scopes (user_id, governorate_id, region_id, branch_id) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(user_id)
+    .bind(governorate_id)
+    .bind(region_id)
+    .bind(branch_id)
+    .execute(pool)
+    .await
+    .expect("insert user scope");
+}
+
 async fn login_cookie(addr: SocketAddr, email: &str, password: &str) -> String {
     let resp = http(
         addr,
@@ -1098,6 +1119,422 @@ async fn user_admin_permissions_and_redaction() {
         entry["phone"], "",
         "non-privileged manager does not see phone"
     );
+
+    srv.task.abort();
+}
+
+#[tokio::test]
+async fn user_directory_scoping() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED user_directory_scoping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let geo = make_geo(&srv.pool).await;
+    let (_dept_id, dept_email) = make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (_nat_sup_id, nat_sup_email) = make_user(&srv.pool, "risk_supervisor", "national").await;
+    let (viewer_id, viewer_email) = make_user(&srv.pool, "risk_area_manager", "scoped").await;
+    add_scope(
+        &srv.pool,
+        viewer_id,
+        geo.governorate_id,
+        Some(geo.region_id),
+        Some(geo.branch1),
+    )
+    .await;
+
+    let (officer_in_id, officer_in_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    add_scope(
+        &srv.pool,
+        officer_in_id,
+        geo.governorate_id,
+        Some(geo.region_id),
+        Some(geo.branch1),
+    )
+    .await;
+    let (officer_gov_id, officer_gov_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    add_scope(&srv.pool, officer_gov_id, geo.governorate_id, None, None).await;
+    let (officer_out_id, officer_out_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    add_scope(
+        &srv.pool,
+        officer_out_id,
+        geo.governorate_id,
+        Some(geo.region_id),
+        Some(geo.branch2),
+    )
+    .await;
+    let (_officer_ns_id, officer_ns_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let (_officer_nat_id, officer_nat_email) =
+        make_user(&srv.pool, "risk_officer", "national").await;
+    let (_mgr_out_id, mgr_out_email) = make_user(&srv.pool, "risk_supervisor", "scoped").await;
+    let mgr_out_id = _mgr_out_id;
+    add_scope(
+        &srv.pool,
+        mgr_out_id,
+        geo.governorate_id,
+        Some(geo.region_id),
+        Some(geo.branch2),
+    )
+    .await;
+    for (id, name, phone) in [
+        (officer_in_id, "Officer InScope Unique", "01098765432"),
+        (officer_out_id, "Officer OutScope Unique", ""),
+        (officer_gov_id, "Officer GovWildcard Unique", ""),
+    ] {
+        sqlx::query("UPDATE users SET full_name = $2, phone = $3 WHERE id = $1")
+            .bind(id)
+            .bind(name)
+            .bind(phone)
+            .execute(&srv.pool)
+            .await
+            .expect("name/phone seed");
+    }
+
+    let dept = login_cookie(srv.addr, &dept_email, PASSWORD).await;
+    let nat_sup = login_cookie(srv.addr, &nat_sup_email, PASSWORD).await;
+    let viewer = login_cookie(srv.addr, &viewer_email, PASSWORD).await;
+    let officer_in = login_cookie(srv.addr, &officer_in_email, PASSWORD).await;
+
+    let has = |emails: &[String], needle: &str| emails.iter().any(|e| e.as_str() == needle);
+    let emails_of = |resp: &Resp| -> Vec<String> {
+        resp.json()["users"]
+            .as_array()
+            .expect("users array")
+            .iter()
+            .filter_map(|u| u["email"].as_str().map(|e| e.to_string()))
+            .collect()
+    };
+
+    // Scoped manager: self + overlapping users only. National-scope users and
+    // scope-less scoped users never overlap, so they stay hidden.
+    let r = http(srv.addr, "GET", "/api/users?limit=500", Some(&viewer), None).await;
+    expect_status(&r, 200, "scoped manager lists directory");
+    let emails = emails_of(&r);
+    for want in [&viewer_email, &officer_in_email, &officer_gov_email] {
+        assert!(has(&emails, want), "scoped list contains {want}");
+    }
+    for hidden in [
+        &officer_out_email,
+        &officer_ns_email,
+        &officer_nat_email,
+        &mgr_out_email,
+        &dept_email,
+        &nat_sup_email,
+    ] {
+        assert!(!has(&emails, hidden), "scoped list hides {hidden}");
+    }
+    let body = r.json();
+    let entry = body["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|u| u["email"] == officer_in_email)
+        .expect("in-scope officer listed");
+    assert_eq!(entry["phone"], "", "scoped manager does not see phone");
+
+    // Assignment-picker query (role filter) serves the same scoped visibility.
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?role=risk_officer&limit=500",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    let picker = emails_of(&r);
+    assert!(
+        picker.contains(&officer_in_email),
+        "picker shows in-scope officer"
+    );
+    assert!(
+        picker.contains(&officer_gov_email),
+        "picker shows wildcard officer"
+    );
+    assert!(
+        !picker.contains(&officer_out_email),
+        "picker hides out-of-scope"
+    );
+    assert!(
+        !picker.contains(&officer_nat_email),
+        "picker hides national officer"
+    );
+
+    // Department Manager and national managers still see everyone; phone
+    // redaction for non-privileged viewers is unchanged.
+    let r = http(srv.addr, "GET", "/api/users?limit=500", Some(&dept), None).await;
+    expect_status(&r, 200, "dept lists directory");
+    let emails = emails_of(&r);
+    for want in [
+        &officer_out_email,
+        &officer_ns_email,
+        &officer_nat_email,
+        &nat_sup_email,
+    ] {
+        assert!(has(&emails, want), "dept list contains {want}");
+    }
+    let body = r.json();
+    let entry = body["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|u| u["email"] == officer_in_email)
+        .expect("officer listed for dept");
+    assert_eq!(entry["phone"], "01098765432", "dept manager sees phone");
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?limit=500",
+        Some(&nat_sup),
+        None,
+    )
+    .await;
+    let emails = emails_of(&r);
+    assert!(
+        emails.contains(&officer_out_email),
+        "national mgr list contains all"
+    );
+    assert!(
+        emails.contains(&dept_email),
+        "national mgr sees national dept user"
+    );
+    let body = r.json();
+    let entry = body["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|u| u["email"] == officer_in_email)
+        .expect("officer listed for national mgr");
+    assert_eq!(
+        entry["phone"], "",
+        "national (non-dept) mgr does not see phone"
+    );
+
+    // Officers remain blocked from the directory and other profiles.
+    let r = http(srv.addr, "GET", "/api/users", Some(&officer_in), None).await;
+    expect_status(&r, 403, "officer list blocked");
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{viewer_id}"),
+        Some(&officer_in),
+        None,
+    )
+    .await;
+    expect_status(&r, 403, "officer cannot view other profile");
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{officer_in_id}"),
+        Some(&officer_in),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "officer views own profile");
+    assert_eq!(r.json()["phone"], "01098765432", "self sees own phone");
+
+    // Detail visibility: in-scope 200 (basic, redacted), out-of-scope and
+    // national targets 404 exactly like missing users.
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{officer_in_id}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "scoped mgr views in-scope officer");
+    assert_eq!(
+        r.json()["phone"],
+        "",
+        "detail phone redacted for scoped mgr"
+    );
+    assert!(
+        r.json().get("scopes").is_none(),
+        "scopes array stays privileged"
+    );
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{officer_out_id}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 404, "out-of-scope detail is 404");
+    let nat_officer_id = _officer_nat_id;
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{nat_officer_id}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 404, "national-scope detail is 404 for scoped mgr");
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{}", Uuid::new_v4()),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 404, "missing detail is 404");
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{officer_out_id}"),
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "dept views any detail");
+    assert!(r.json()["scopes"].is_array(), "dept detail includes scopes");
+
+    // Server-side search: matches name/email case-insensitively, and never
+    // leaks out-of-scope users to a scoped manager.
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?search=inscope",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "search in-scope");
+    let found = r.json()["users"].as_array().expect("users").clone();
+    assert_eq!(found.len(), 1, "unique name search finds one: {found:?}");
+    assert_eq!(found[0]["email"], officer_in_email);
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?search=outscope",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(
+        r.json()["users"].as_array().expect("users").len(),
+        0,
+        "search must not leak out-of-scope users"
+    );
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?search=OUTSCOPE",
+        Some(&dept),
+        None,
+    )
+    .await;
+    let found = r.json()["users"].as_array().expect("users").clone();
+    assert!(
+        !found.is_empty() && found.iter().all(|u| u["email"] != officer_in_email),
+        "dept search is case-insensitive: {found:?}"
+    );
+
+    // Bounded pagination: page size enforced, total reflects the visible set.
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?limit=1&offset=0",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "page 1 of 1");
+    let page1 = r.json()["users"].as_array().expect("users").clone();
+    assert_eq!(page1.len(), 1);
+    assert!(
+        r.json()["total"].as_i64().is_some_and(|t| t >= 3),
+        "total counts visible set"
+    );
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?limit=1&offset=1",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    let page2 = r.json()["users"].as_array().expect("users").clone();
+    assert_eq!(page2.len(), 1);
+    assert_ne!(page1[0]["id"], page2[0]["id"], "pages are disjoint");
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?limit=9999",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "oversized limit clamped, not an error");
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/users?offset=1000000",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(r.json()["users"].as_array().expect("users").len(), 0);
+
+    // Scope changes apply immediately to the manager's existing session
+    // (no re-login): moving the officer into scope appears, moving the
+    // in-scope officer away disappears.
+    let r = http(
+        srv.addr,
+        "PATCH",
+        &format!("/api/users/{officer_out_id}"),
+        Some(&dept),
+        Some(&json!({"scopes": [{
+            "governorate_id": geo.governorate_id,
+            "region_id": geo.region_id,
+            "branch_id": geo.branch1,
+        }]})),
+    )
+    .await;
+    expect_status(&r, 200, "dept re-scopes out officer into viewer's branch");
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{officer_out_id}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "re-scoped officer visible without re-login");
+    let r = http(
+        srv.addr,
+        "PATCH",
+        &format!("/api/users/{officer_in_id}"),
+        Some(&dept),
+        Some(&json!({"scopes": [{
+            "governorate_id": geo.governorate_id,
+            "region_id": geo.region_id,
+            "branch_id": geo.branch2,
+        }]})),
+    )
+    .await;
+    expect_status(&r, 200, "dept re-scopes in officer away");
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/users/{officer_in_id}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    expect_status(&r, 404, "moved-away officer hidden without re-login");
+
+    // User administration remains department-manager-only.
+    let r = http(
+        srv.addr,
+        "PATCH",
+        &format!("/api/users/{officer_in_id}"),
+        Some(&viewer),
+        Some(&json!({"full_name": "Nope"})),
+    )
+    .await;
+    expect_status(&r, 403, "scoped mgr cannot administer users");
 
     srv.task.abort();
 }

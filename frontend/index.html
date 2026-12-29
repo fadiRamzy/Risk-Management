@@ -172,8 +172,8 @@
     }
     if (me.is_management) {
       document.getElementById('fOfficerGroup').classList.remove('hidden');
-      RM.api('/api/users?role=risk_officer').then(function (r1) {
-        return RM.api('/api/users?role=senior_risk_officer').then(function (r2) {
+      RM.api('/api/users?role=risk_officer&limit=500').then(function (r1) {
+        return RM.api('/api/users?role=senior_risk_officer&limit=500').then(function (r2) {
           var all = (r1.users || []).concat(r2.users || []);
           fillSelect('fOfficer', all, 'id', function (u) { return u.full_name + ' — ' + RM.roleLabel(u.role); });
         });

@@ -92,9 +92,15 @@ async function seedAll() {
     await rotateIfNeeded(email, PW_INITIAL, PW);
     return u.json;
   };
-  seed.officerA = await mkUser('officer-a@rm.local', 'risk_officer', 'scoped');
-  seed.officerB = await mkUser('officer-b@rm.local', 'risk_officer', 'scoped');
-  seed.senior = await mkUser('senior@rm.local', 'senior_risk_officer', 'scoped');
+  seed.officerA = await mkUser('officer-a@rm.local', 'risk_officer', 'scoped', [
+    { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchA.id },
+  ]);
+  seed.officerB = await mkUser('officer-b@rm.local', 'risk_officer', 'scoped', [
+    { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchB.id },
+  ]);
+  seed.senior = await mkUser('senior@rm.local', 'senior_risk_officer', 'scoped', [
+    { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchB.id },
+  ]);
   seed.leader = await mkUser('leader@rm.local', 'risk_team_leader', 'national');
   seed.scopedMgr = await mkUser('areamgr@rm.local', 'risk_area_manager', 'scoped', [
     { governorate_id: seed.gov.id, region_id: seed.region.id, branch_id: seed.branchA.id },
@@ -693,6 +699,31 @@ async function main() {
     await off.page.waitForSelector('#pageNotice .alert-error');
     const offText = await bodyText(off.page);
     assert(!offText.includes('auth_login'), 'officer UI shows no audit rows');
+    await off.ctx.close();
+  });
+
+  await screen('16-directory-scoping', async () => {
+    // Scoped area manager (branch A): directory API returns self + the
+    // in-scope officer only — the same source the assignment pickers use.
+    const { ctx, page } = await loginPage(browser, 'areamgr@rm.local', PW);
+    const data = await page.evaluate(async () => {
+      const r = await fetch('/api/users?limit=500');
+      const j = await r.json().catch(() => ({}));
+      return { status: r.status, emails: (j.users || []).map((u) => u.email) };
+    });
+    assert(data.status === 200, 'scoped mgr directory status ' + data.status);
+    assert(data.emails.includes('areamgr@rm.local'), 'scoped mgr sees self');
+    assert(data.emails.includes('officer-a@rm.local'), 'scoped mgr sees in-scope officer');
+    assert(!data.emails.includes('officer-b@rm.local'), 'out-of-scope officer hidden');
+    assert(!data.emails.includes('leader@rm.local'), 'national user hidden from scoped mgr');
+    assert(!data.emails.includes('dept@rm.local'), 'national dept hidden from scoped mgr');
+    const detailStatus = await page.evaluate(async (id) => (await fetch('/api/users/' + id)).status, seed.officerB.id);
+    assert(detailStatus === 404, 'out-of-scope detail must be 404, got ' + detailStatus);
+    await ctx.close();
+    // Officers remain blocked from the directory server-side.
+    const off = await loginPage(browser, 'officer-a@rm.local', PW);
+    const offStatus = await off.page.evaluate(async () => (await fetch('/api/users')).status);
+    assert(offStatus === 403, 'officer directory must be 403, got ' + offStatus);
     await off.ctx.close();
   });
 

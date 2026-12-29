@@ -63,10 +63,19 @@
 
     <div class="card">
       <div class="card-head">كل المستخدمين <span style="color:var(--muted);font-weight:400;font-size:12px">(اضغط على مستخدم للتعديل)</span></div>
+      <div class="card-body" style="padding-bottom:0">
+        <div class="filters">
+          <div class="form-group grow"><label class="flabel">بحث بالاسم أو البريد الإلكتروني</label><input type="search" id="uSearch"></div>
+          <button class="btn btn-primary" id="uSearchBtn" type="button">بحث</button>
+        </div>
+      </div>
       <div class="table-wrap"><table class="grid">
         <thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>الدور</th><th>النطاق</th><th>الحالة</th></tr></thead>
         <tbody id="usersBody"></tbody>
       </table></div>
+      <div style="text-align:center;padding:12px">
+        <button class="btn btn-ghost hidden" id="usersLoadMore" type="button">تحميل المزيد</button>
+      </div>
     </div>
 
     <div class="card hidden" id="editCard">
@@ -188,11 +197,22 @@
 
   var createScopes, editScopes;
 
-  function loadUsers() {
-    RM.api('/api/users').then(function (res) {
+  var usersState = { offset: 0, limit: 100, done: false };
+
+  function loadUsers(reset) {
+    if (reset) {
+      usersState.offset = 0;
+      usersState.done = false;
+      document.getElementById('usersBody').innerHTML = '';
+    }
+    if (usersState.done) return;
+    var q = '/api/users?limit=' + usersState.limit + '&offset=' + usersState.offset;
+    var term = document.getElementById('uSearch').value.trim();
+    if (term) q += '&search=' + encodeURIComponent(term);
+    RM.api(q).then(function (res) {
       var body = document.getElementById('usersBody');
-      body.innerHTML = '';
-      (res.users || []).forEach(function (u) {
+      var list = res.users || [];
+      list.forEach(function (u) {
         var tr = document.createElement('tr');
         tr.className = 'clickable';
         tr.innerHTML =
@@ -204,6 +224,10 @@
         tr.addEventListener('click', function () { openEdit(u); });
         body.appendChild(tr);
       });
+      usersState.offset += list.length;
+      usersState.done = list.length < usersState.limit ||
+        (typeof res.total === 'number' && usersState.offset >= res.total);
+      document.getElementById('usersLoadMore').classList.toggle('hidden', usersState.done);
     }).catch(function (e) { RM.showError(e); });
   }
 
@@ -234,8 +258,14 @@
       govs = res.governorates || [];
       createScopes = makeScopeBuilder('cuScopes');
       editScopes = makeScopeBuilder('euScopes');
-      loadUsers();
+      loadUsers(true);
     }).catch(function (e) { RM.showError(e); });
+
+    document.getElementById('uSearchBtn').addEventListener('click', function () { loadUsers(true); });
+    document.getElementById('uSearch').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') loadUsers(true);
+    });
+    document.getElementById('usersLoadMore').addEventListener('click', function () { loadUsers(false); });
 
     document.getElementById('createUserForm').addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -253,7 +283,7 @@
         notice('تم إنشاء الحساب بنجاح.', true);
         ev.target.reset();
         createScopes.setScopes([]);
-        loadUsers();
+        loadUsers(true);
       }).catch(function (e) { notice(e.message || 'تعذّر إنشاء الحساب', false); });
     });
 
@@ -270,7 +300,7 @@
         scopes: document.getElementById('euScopeMode').value === 'national' ? [] : editScopes.getScopes(),
       }).then(function () {
         notice('تم حفظ تعديلات المستخدم. أي تغيير في الدور أو النطاق أو الحالة يُبطل جلسات دخوله الحالية.', true);
-        loadUsers();
+        loadUsers(true);
       }).catch(function (e) { notice(e.message || 'تعذّر حفظ التعديلات', false); });
     });
 
