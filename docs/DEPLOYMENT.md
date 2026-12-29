@@ -103,6 +103,10 @@ GRANT USAGE, SELECT ON SEQUENCE ticket_code_seq TO risk_app;
 
 -- Explicit belt-and-braces (these are grants the app role must NOT have):
 REVOKE DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM risk_app;
+
+-- Single exception: replacing a user's scopes deletes the old user_scopes
+-- rows inside the same transaction (update_user). No other DELETE is granted.
+GRANT DELETE ON user_scopes TO risk_app;
 ```
 
 Note: if `risk_app` cannot run a *pending* migration at boot, startup fails

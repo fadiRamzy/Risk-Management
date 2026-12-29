@@ -385,6 +385,9 @@ jobs:
           echo "risk_app audit_logs UPDATE privilege: $upd"
           echo "risk_app audit_logs DELETE privilege: $del"
           [ "$upd" = "f" ] && [ "$del" = "f" ]
+          scope_del=$(docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T -e PGPASSWORD db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','user_scopes','DELETE')")
+          echo "risk_app user_scopes DELETE privilege: $scope_del"
+          [ "$scope_del" = "t" ]
       - name: Bootstrap synthetic admin, seed, re-seed (idempotency), smoke
         run: |
           set -euo pipefail
@@ -481,6 +484,12 @@ jobs:
           echo "risk_app audit_logs UPDATE privilege: $upd"
           echo "risk_app audit_logs DELETE privilege: $del"
           [ "$upd" = "f" ] && [ "$del" = "f" ]
+          scope_del=$(docker compose exec -T -e PGPASSWORD="$POSTGRES_APP_PASSWORD" db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','user_scopes','DELETE')")
+          act_upd=$(docker compose exec -T -e PGPASSWORD="$POSTGRES_APP_PASSWORD" db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','ticket_activities','UPDATE')")
+          act_del=$(docker compose exec -T -e PGPASSWORD="$POSTGRES_APP_PASSWORD" db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','ticket_activities','DELETE')")
+          echo "risk_app user_scopes DELETE privilege: $scope_del"
+          echo "risk_app ticket_activities UPDATE/DELETE privileges: $act_upd/$act_del"
+          [ "$scope_del" = "t" ] && [ "$act_upd" = "f" ] && [ "$act_del" = "f" ]
           if docker compose exec -T -e PGPASSWORD="$POSTGRES_APP_PASSWORD" db psql -h 127.0.0.1 -U risk_app -d risk_management -v ON_ERROR_STOP=1 -c "CREATE TABLE pwn_probe (x int)" >/dev/null 2>&1; then
             echo "::error::risk_app could create tables (DDL unexpectedly allowed)"; exit 1
           fi
@@ -497,4 +506,79 @@ jobs:
           cookie=$(awk '$6 == "risk_session" { print $6 "=" $7 }' "$JAR")
           me=$(curl -s -H "Cookie: $cookie" http://127.0.0.1:18080/api/auth/me)
           echo "$me" | grep -q '"must_change_password":true'
-          echo "top-level compose smoke OK (fail-closed secrets, split roles, forced-change bootstrap)"
+          python3 - <<'PY'
+          import json, os, secrets, subprocess, urllib.error, urllib.request
+          BASE = "http://127.0.0.1:" + os.environ["APP_PORT"]
+          def call(method, path, body=None, cookie=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method)
+              req.add_header("Content-Type", "application/json")
+              if cookie:
+                  req.add_header("Cookie", cookie)
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      return r.status, json.loads(r.read() or b"{}"), r.headers.get("Set-Cookie")
+              except urllib.error.HTTPError as e:
+                  try:
+                      payload = json.loads(e.read() or b"{}")
+                  except Exception:
+                      payload = {}
+                  return e.code, payload, e.headers.get("Set-Cookie")
+          def login(email, pw):
+              st, body, setc = call("POST", "/api/auth/login", {"email": email, "password": pw})
+              assert st == 200, f"login {email}: {st} {body}"
+              return setc.split(";")[0]
+          def psql_migrator(extra, inp=None):
+              env = dict(os.environ); env["PGPASSWORD"] = os.environ["POSTGRES_PASSWORD"]
+              cmd = ["docker", "compose", "exec", "-T", "-e", "PGPASSWORD", "db", "psql",
+                     "-h", "127.0.0.1", "-U", "risk_migrator", "-d", "risk_management",
+                     "-v", "ON_ERROR_STOP=1"] + extra
+              r = subprocess.run(cmd, input=inp if inp is not None else b"", capture_output=True, env=env)
+              assert r.returncode == 0, (r.stdout.decode(), r.stderr.decode())
+          cookie = login("top-admin@rm.local", os.environ["BOOTSTRAP_PW"])
+          new_pw = secrets.token_hex(16)
+          st, body, _ = call("POST", "/api/auth/change-password",
+                             {"current_password": os.environ["BOOTSTRAP_PW"], "new_password": new_pw}, cookie)
+          assert st == 200, f"change-password: {st} {body}"
+          cookie = login("top-admin@rm.local", new_pw)
+          st, body, _ = call("GET", "/api/governorates", cookie=cookie)
+          assert st == 200 and body.get("governorates"), (st, body)
+          gid = body["governorates"][0]["id"]
+          st, reg, _ = call("POST", "/api/regions",
+                            {"governorate_id": gid, "name_ar": "Top Smoke Region AR", "name_en": "Top Smoke Region"}, cookie)
+          assert st == 201, f"create region: {st} {reg}"
+          rid = reg["id"]
+          def mk_branch(name):
+              st, b, _ = call("POST", "/api/branches",
+                              {"governorate_id": gid, "region_id": rid, "name_ar": name, "name_en": name}, cookie)
+              assert st == 201, f"create branch: {st} {b}"
+              return b["id"]
+          branch_a, branch_b = mk_branch("Top Smoke Branch A"), mk_branch("Top Smoke Branch B")
+          st, u, _ = call("POST", "/api/users",
+                          {"email": "scope-probe@rm.local", "full_name": "Scope Probe",
+                           "password": "probe-password-123", "role": "risk_officer",
+                           "scope_mode": "scoped",
+                           "scopes": [{"governorate_id": gid, "branch_id": branch_a}]}, cookie)
+          assert st == 201, f"create officer: {st} {u}"
+          uid = u["id"]
+          def patch_scopes(branch_id):
+              return call("PATCH", f"/api/users/{uid}",
+                          {"scopes": [{"governorate_id": gid, "branch_id": branch_id}]}, cookie)
+          def current_branches():
+              st, body, _ = call("GET", f"/api/users/{uid}", cookie=cookie)
+              assert st == 200, f"get user: {st} {body}"
+              return {s.get("branch_id") for s in body.get("scopes", [])}
+          assert current_branches() == {branch_a}
+          psql_migrator(["-c", "REVOKE DELETE ON user_scopes FROM risk_app;"])
+          st, body = patch_scopes(branch_b)[:2]
+          assert st == 500, f"scope replacement must fail without DELETE grant, got {st}: {body}"
+          assert current_branches() == {branch_a}, "failed PATCH must roll back (scopes unchanged)"
+          print("without DELETE grant: scope replacement correctly fails and rolls back")
+          with open("staging/db-hardening.sql", "rb") as fh:
+              psql_migrator([], inp=fh.read())
+          st, body = patch_scopes(branch_b)[:2]
+          assert st == 200, f"scope replacement after hardening: {st} {body}"
+          assert current_branches() == {branch_b}, "scopes must be exactly branch B after replacement"
+          print("with hardening grant: scope replacement succeeds via API as risk_app")
+          PY
+          echo "top-level compose smoke OK (fail-closed secrets, split roles, forced-change bootstrap, user_scopes grant + API scope replacement)"
