@@ -1024,10 +1024,24 @@ async fn duplicate_report_submit_is_idempotent() {
 
     // Exactly one current submitted version exists (the changed one), and the
     // duplicate submit did not add a row: history is v1 superseded + v2.
-    let r = http(srv.addr, "GET", &format!("{base}/reports"), Some(&mgr), None).await;
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("{base}/reports"),
+        Some(&mgr),
+        None,
+    )
+    .await;
     expect_status(&r, 200, "list reports");
-    let reports = r.json()["reports"].as_array().expect("reports array").clone();
-    assert_eq!(reports.len(), 2, "duplicate submit must not add a version row");
+    let reports = r.json()["reports"]
+        .as_array()
+        .expect("reports array")
+        .clone();
+    assert_eq!(
+        reports.len(),
+        2,
+        "duplicate submit must not add a version row"
+    );
     let submitted: Vec<_> = reports
         .iter()
         .filter(|x| x["status"] == "submitted")

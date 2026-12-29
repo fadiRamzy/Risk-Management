@@ -68,9 +68,12 @@ impl AppConfig {
     pub fn from_env() -> Self {
         let database_url =
             std::env::var("DATABASE_URL").expect("DATABASE_URL is required (see .env.example)");
-        assert!(!database_url.trim().is_empty(), "DATABASE_URL must not be empty");
-        let jwt_secret =
-            std::env::var("JWT_SECRET").expect("JWT_SECRET is required (generate: openssl rand -hex 64)");
+        assert!(
+            !database_url.trim().is_empty(),
+            "DATABASE_URL must not be empty"
+        );
+        let jwt_secret = std::env::var("JWT_SECRET")
+            .expect("JWT_SECRET is required (generate: openssl rand -hex 64)");
         validate_jwt_secret(&jwt_secret).expect("invalid JWT_SECRET");
         let token_ttl_hours = match std::env::var("TOKEN_TTL_HOURS") {
             Ok(raw) => match raw.trim().parse::<i64>() {
@@ -118,7 +121,8 @@ mod tests {
     fn jwt_secret_rejects_short_values() {
         assert!(validate_jwt_secret("short").is_err());
         assert!(validate_jwt_secret("").is_err());
-        assert!(validate_jwt_secret("0123456789abcdef0123456789abcde").is_err()); // 31 chars
+        assert!(validate_jwt_secret("0123456789abcdef0123456789abcde").is_err());
+        // 31 chars
     }
 
     #[test]
