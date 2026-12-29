@@ -447,6 +447,15 @@ async function main() {
     await reportPage.fill('#opsEvalVal', 'نشاط قائم منذ سنوات');
     await reportPage.click('#btnNext');
     await atStep(2);
+    // Original wizard seeds one guarantor row; step 2 requires its name + relation.
+    await reportPage.evaluate(() => {
+      document.querySelectorAll('input[id^="gName"]').forEach((el) => {
+        if (!el.value) { el.value = 'ضامن الاختبار'; el.dispatchEvent(new Event('input', { bubbles: true })); }
+      });
+      document.querySelectorAll('input[id^="gRel"]').forEach((el) => {
+        if (!el.value) { el.value = 'شريك'; el.dispatchEvent(new Event('input', { bubbles: true })); }
+      });
+    });
     await reportPage.click('#btnNext');
     await atStep(3);
     await reportPage.click('#btnNext');
