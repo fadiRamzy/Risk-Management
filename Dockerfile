@@ -22,7 +22,9 @@ USER app
 ENV FRONTEND_DIR=/app/frontend \
     BIND_ADDR=0.0.0.0:8080
 EXPOSE 8080
-# Liveness probe (TCP connect; the app also exposes GET /api/health).
-HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
-    CMD timeout 2 bash -c '</dev/tcp/127.0.0.1/8080 >/dev/null 2>&1' || exit 1
+# Liveness probe: HTTP GET /api/health, passes only on a 200 (the app
+# returns 503 when its database is unreachable), so a dead-database app
+# is reported unhealthy instead of merely accepting TCP connections.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /api/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "'
 CMD ["/app/risk-management"]
