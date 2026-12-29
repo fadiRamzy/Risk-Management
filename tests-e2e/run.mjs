@@ -255,6 +255,9 @@ async function main() {
     ]);
     await reportPage.waitForLoadState('load');
     reportPage.setDefaultTimeout(20000);
+    const netFails = [];
+    reportPage.on('requestfailed', (r) => netFails.push('REQFAIL ' + r.url().split('/').slice(-2).join('/') + ' ' + (r.failure() ? r.failure().errorText : '')));
+    reportPage.on('response', (r) => { if (r.status() >= 400) netFails.push('HTTP ' + r.status() + ' ' + r.url().split('/').slice(-2).join('/')); });
     const steps = await reportPage.locator('.step-tab').count();
     assert(steps === 8, 'wizard exposes 8 step tabs, got ' + steps);
     const client = await reportPage.evaluate(() => {
@@ -264,7 +267,19 @@ async function main() {
     assert(client === 'عميل الاختبار أ', 'client prefilled from ticket, got: ' + client);
     // iScore parser + pdf.js lazy-load when the extraction modal opens (original design).
     await reportPage.evaluate(() => window.openExtractModal('client', null));
-    await reportPage.waitForFunction(() => !!window.IscoreParser && typeof window.IscoreParser.analyzeText === 'function');
+    try {
+      await reportPage.waitForFunction(() => !!window.IscoreParser && typeof window.IscoreParser.analyzeText === 'function', null, { timeout: 10000 });
+    } catch (e) {
+      const diag = await reportPage.evaluate(() => ({
+        hasParser: !!window.IscoreParser,
+        hasPdfjs: !!window.pdfjsLib,
+        typeofOpen: typeof window.openExtractModal,
+        scripts: [...document.querySelectorAll('script[src]')].map((x) => x.getAttribute('src')).filter((x) => x.includes('iscore') || x.includes('pdf')),
+        netFails: window.__netFails || [],
+      })).catch(() => ({}));
+      diag.netFails = netFails;
+      throw new Error('parser not loaded after modal open :: ' + JSON.stringify(diag).slice(0, 900));
+    }
     const parserOk = await reportPage.evaluate(() => {
       const IP = window.IscoreParser;
       return !!IP && typeof IP.analyzeText === 'function' && typeof IP.parseArabicDate === 'function' &&
