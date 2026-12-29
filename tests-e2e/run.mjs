@@ -426,10 +426,22 @@ async function main() {
     reportPage.setDefaultTimeout(20000);
     // Step tabs are display-only in the original wizard; traverse with Next,
     // filling each step's required fields (validation mirrors the original).
-    const atStep = (n) => reportPage.waitForFunction(
-      (k) => document.getElementById('stepCounter') && document.getElementById('stepCounter').textContent.includes('الخطوة ' + k + ' من 8'),
-      n,
-    );
+    const atStep = async (n) => {
+      try {
+        await reportPage.waitForFunction(
+          (k) => document.getElementById('stepCounter') && document.getElementById('stepCounter').textContent.includes('الخطوة ' + k + ' من 8'),
+          n, { timeout: 10000 },
+        );
+      } catch (e) {
+        const diag = await reportPage.evaluate(() => ({
+          counter: (document.getElementById('stepCounter') || {}).textContent || '',
+          step: (typeof currentStep !== 'undefined' ? String(currentStep) : '?'),
+          toast: (document.querySelector('.toast') || {}).textContent || '',
+          marked: [...document.querySelectorAll('.field-error, .error-input, [style*="border-color: rgb(196, 51, 51)"], [style*="border-color:#C43333"]')].map((el) => el.id || el.tagName).slice(0, 6),
+        })).catch(() => ({}));
+        throw new Error('wizard stuck before step ' + n + ' :: ' + JSON.stringify(diag).slice(0, 500));
+      }
+    };
     await reportPage.fill('#activity', 'تجارة تجزئة');
     await reportPage.locator('#clientStatus .radio-btn').first().click();
     await reportPage.fill('#opsEvalVal', 'نشاط قائم منذ سنوات');
