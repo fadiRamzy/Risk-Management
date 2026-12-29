@@ -1,0 +1,28 @@
+{
+	"name": "Risk-Management — temporary private staging (synthetic data only)",
+	"build": {
+		"context": ".",
+		"dockerfile": "Dockerfile"
+	},
+	"features": {
+		"ghcr.io/devcontainers/features/docker-in-docker:2": {}
+	},
+	"privileged": true,
+	"forwardPorts": [8080],
+	"portsAttributes": {
+		"8080": {
+			"label": "Risk-Management staging (PRIVATE)",
+			"visibility": "private",
+			"requireLocalPort": true
+		}
+	},
+	"customizations": {
+		"vscode": {
+			"extensions": ["rust-lang.rust-analyzer"]
+		}
+	},
+	"remoteEnv": {
+		"RUST_LOG": "info"
+	},
+	"postCreateCommand": "bash .devcontainer/post-create.sh"
+}

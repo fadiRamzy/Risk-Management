@@ -48,6 +48,14 @@ Hetzner figures are from published late-2026 price lists.
 `docker-compose.staging.yml`. Total staging spend: ≈ €6–7/month, $0 domain
 if you use `nip.io`.
 
+**No-cost temporary alternative — GitHub Codespaces:** `.devcontainer/`
+runs this same compose stack (PostgreSQL 16 + app, synthetic data) inside a
+codespace on the free personal quota (120 core-hours ≈ 60 runtime hours on
+the 2-core machine per month; no payment method required — usage blocks
+instead of billing when exhausted). Forwarded port 8080 is explicitly
+**private** (creator-only). See `.devcontainer/README.md`. This is for
+temporary owner-private testing, not shared staging.
+
 ## 2. Prerequisites (your manual steps)
 
 1. Create the hosting account and a VPS (Ubuntu 24.04 image recommended).
