@@ -15,6 +15,11 @@
 REVOKE UPDATE ON ticket_activities, ticket_schedules, audit_logs FROM risk_app;
 REVOKE DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM risk_app;
 
+-- Single exception: replacing a user's scopes deletes the old user_scopes
+-- rows inside the same transaction (update_user in src/users.rs). No other
+-- DELETE is granted; audit/history protections above are unaffected.
+GRANT DELETE ON user_scopes TO risk_app;
+
 -- sqlx bookkeeping: the runtime role may read applied-migration state at
 -- boot (to detect pending migrations) but must not modify it; schema
 -- changes are applied only by the migrator (`migrate` step).
