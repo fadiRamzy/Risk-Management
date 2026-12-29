@@ -178,13 +178,12 @@ async fn create_user_cli(args: &[String]) {
                 eprintln!("invalid --branch-id '{b}'");
                 std::process::exit(2);
             });
-            let resolved: Option<(uuid::Uuid, Option<uuid::Uuid>)> = sqlx::query_as(
-                "SELECT governorate_id, region_id FROM branches WHERE id = $1",
-            )
-            .bind(branch)
-            .fetch_optional(&mut *tx)
-            .await
-            .expect("lookup branch");
+            let resolved: Option<(uuid::Uuid, Option<uuid::Uuid>)> =
+                sqlx::query_as("SELECT governorate_id, region_id FROM branches WHERE id = $1")
+                    .bind(branch)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .expect("lookup branch");
             match resolved {
                 Some((gov, region)) => {
                     sqlx::query(

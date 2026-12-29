@@ -43,15 +43,18 @@ impl From<&ScopeInput> for GeoScope {
 async fn validate_scopes(pool: &sqlx::PgPool, scopes: &[ScopeInput]) -> ApiResult<()> {
     for s in scopes {
         if let Some(region_id) = s.region_id {
-            let gov: Option<Uuid> = sqlx::query_scalar("SELECT governorate_id FROM regions WHERE id = $1")
-                .bind(region_id)
-                .fetch_optional(pool)
-                .await
-                .map_err(ApiError::from)?;
+            let gov: Option<Uuid> =
+                sqlx::query_scalar("SELECT governorate_id FROM regions WHERE id = $1")
+                    .bind(region_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(ApiError::from)?;
             match gov {
                 None => return Err(ApiError::not_found("scope region not found")),
                 Some(g) if g != s.governorate_id => {
-                    return Err(ApiError::bad_request("scope region does not belong to its governorate"));
+                    return Err(ApiError::bad_request(
+                        "scope region does not belong to its governorate",
+                    ));
                 }
                 _ => {}
             }
@@ -66,11 +69,15 @@ async fn validate_scopes(pool: &sqlx::PgPool, scopes: &[ScopeInput]) -> ApiResul
             let bgov: Uuid = row.try_get("governorate_id").map_err(ApiError::from)?;
             let bregion: Option<Uuid> = row.try_get("region_id").map_err(ApiError::from)?;
             if bgov != s.governorate_id {
-                return Err(ApiError::bad_request("scope branch does not belong to its governorate"));
+                return Err(ApiError::bad_request(
+                    "scope branch does not belong to its governorate",
+                ));
             }
             if let (Some(want), Some(have)) = (s.region_id, bregion) {
                 if want != have {
-                    return Err(ApiError::bad_request("scope branch does not belong to its region"));
+                    return Err(ApiError::bad_request(
+                        "scope branch does not belong to its region",
+                    ));
                 }
             }
         }
@@ -112,8 +119,7 @@ fn basic_user(row: &sqlx::postgres::PgRow, privileged: bool) -> Value {
     })
 }
 
-const BASIC_COLS: &str =
-    "id, email, full_name, role, scope_mode, is_active, phone, employee_code";
+const BASIC_COLS: &str = "id, email, full_name, role, scope_mode, is_active, phone, employee_code";
 
 #[derive(Deserialize)]
 pub struct UserListQuery {
@@ -126,17 +132,25 @@ pub async fn list_users(
     Query(q): Query<UserListQuery>,
 ) -> ApiResult<Json<Value>> {
     if user.is_officer() {
-        return Err(ApiError::forbidden("the user directory is available to management roles"));
+        return Err(ApiError::forbidden(
+            "the user directory is available to management roles",
+        ));
     }
-    let mut builder = sqlx::QueryBuilder::new(format!(
-        "SELECT {BASIC_COLS} FROM users WHERE 1 = 1"
-    ));
+    let mut builder =
+        sqlx::QueryBuilder::new(format!("SELECT {BASIC_COLS} FROM users WHERE 1 = 1"));
     if let Some(role) = &q.role {
         let role = Role::parse(role).ok_or_else(|| ApiError::bad_request("invalid role filter"))?;
-        builder.push(" AND role = ").push_bind(role.as_str()).push(" ");
+        builder
+            .push(" AND role = ")
+            .push_bind(role.as_str())
+            .push(" ");
     }
     builder.push(" ORDER BY full_name");
-    let rows = builder.build().fetch_all(&state.pool).await.map_err(ApiError::from)?;
+    let rows = builder
+        .build()
+        .fetch_all(&state.pool)
+        .await
+        .map_err(ApiError::from)?;
     let privileged = user.role.can_administer_users();
     let items: Vec<Value> = rows.iter().map(|r| basic_user(r, privileged)).collect();
     Ok(Json(json!({ "users": items })))
@@ -168,11 +182,17 @@ pub async fn create_user(
     let scope_mode = match req.scope_mode.as_deref().unwrap_or("scoped") {
         "national" => "national",
         "scoped" => "scoped",
-        _ => return Err(ApiError::bad_request("scope_mode must be 'national' or 'scoped'")),
+        _ => {
+            return Err(ApiError::bad_request(
+                "scope_mode must be 'national' or 'scoped'",
+            ))
+        }
     };
     let scopes = req.scopes.clone().unwrap_or_default();
     if scope_mode == "national" && !scopes.is_empty() {
-        return Err(ApiError::bad_request("national users must not have geographic scopes"));
+        return Err(ApiError::bad_request(
+            "national users must not have geographic scopes",
+        ));
     }
     validate_scopes(&state.pool, &scopes).await?;
     let phone = opt_text(req.phone.clone(), "phone", 32)?;
@@ -196,11 +216,21 @@ pub async fn create_user(
     .await
     .map_err(ApiError::from)?;
     let new_id: Uuid = row.try_get("id").map_err(ApiError::from)?;
-    insert_scopes(&mut tx, new_id, &scopes).await.map_err(ApiError::from)?;
-    let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::record_conn(&mut tx, Some(user.id), "user_created", "user", &new_id.to_string(), &json!({ "email": email, "role": role.as_str() }), &ip)
+    insert_scopes(&mut tx, new_id, &scopes)
         .await
         .map_err(ApiError::from)?;
+    let ip = client_ip(&headers, state.config.trust_proxy_headers);
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "user_created",
+        "user",
+        &new_id.to_string(),
+        &json!({ "email": email, "role": role.as_str() }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
 
     Ok((
@@ -284,12 +314,20 @@ pub async fn update_user(
     };
     let new_role = match &req.role {
         Some(v) => Role::parse(v).ok_or_else(|| ApiError::bad_request("invalid role"))?,
-        None => Role::parse(&current.try_get::<String, _>("role").map_err(ApiError::from)?)
-            .ok_or_else(|| ApiError::internal("corrupt user role"))?,
+        None => Role::parse(
+            &current
+                .try_get::<String, _>("role")
+                .map_err(ApiError::from)?,
+        )
+        .ok_or_else(|| ApiError::internal("corrupt user role"))?,
     };
     let new_scope_mode: String = match &req.scope_mode {
         Some(v) if v == "national" || v == "scoped" => v.clone(),
-        Some(_) => return Err(ApiError::bad_request("scope_mode must be 'national' or 'scoped'")),
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "scope_mode must be 'national' or 'scoped'",
+            ))
+        }
         None => current.try_get("scope_mode").map_err(ApiError::from)?,
     };
     let new_phone = match &req.phone {
@@ -300,23 +338,32 @@ pub async fn update_user(
         Some(v) => opt_text(Some(v.clone()), "employee_code", 32)?,
         None => current.try_get("employee_code").map_err(ApiError::from)?,
     };
-    let new_active: bool = req.is_active.unwrap_or_else(|| current.try_get("is_active").unwrap_or(true));
+    let new_active: bool = req
+        .is_active
+        .unwrap_or_else(|| current.try_get("is_active").unwrap_or(true));
 
     if id == user.id && !new_active {
-        return Err(ApiError::bad_request("you cannot deactivate your own account"));
+        return Err(ApiError::bad_request(
+            "you cannot deactivate your own account",
+        ));
     }
     if id == user.id && !new_role.can_administer_users() {
-        return Err(ApiError::bad_request("you cannot remove your own Department Manager role"));
+        return Err(ApiError::bad_request(
+            "you cannot remove your own Department Manager role",
+        ));
     }
 
     let old_role: String = current.try_get("role").map_err(ApiError::from)?;
     let old_scope: String = current.try_get("scope_mode").map_err(ApiError::from)?;
     let old_active: bool = current.try_get("is_active").map_err(ApiError::from)?;
-    let revoke_sessions = old_role != new_role.as_str() || old_scope != new_scope_mode || old_active != new_active;
+    let revoke_sessions =
+        old_role != new_role.as_str() || old_scope != new_scope_mode || old_active != new_active;
 
     if let Some(scopes) = &req.scopes {
         if new_scope_mode == "national" && !scopes.is_empty() {
-            return Err(ApiError::bad_request("national users must not have geographic scopes"));
+            return Err(ApiError::bad_request(
+                "national users must not have geographic scopes",
+            ));
         }
         validate_scopes(&state.pool, scopes).await?;
     }
@@ -351,13 +398,23 @@ pub async fn update_user(
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;
-        insert_scopes(&mut tx, id, scopes).await.map_err(ApiError::from)?;
+        insert_scopes(&mut tx, id, scopes)
+            .await
+            .map_err(ApiError::from)?;
     }
 
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::record_conn(&mut tx, Some(user.id), "user_updated", "user", &id.to_string(), &json!({ "revoked_sessions": revoke_sessions }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "user_updated",
+        "user",
+        &id.to_string(),
+        &json!({ "revoked_sessions": revoke_sessions }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
 
     let row = sqlx::query(&format!("SELECT {BASIC_COLS} FROM users WHERE id = $1"))
@@ -395,6 +452,15 @@ pub async fn set_password(
         return Err(ApiError::not_found("user not found"));
     }
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(&state.pool, Some(user.id), "user_password_reset", "user", &id.to_string(), json!({}), &ip).await;
+    let _ = audit::record(
+        &state.pool,
+        Some(user.id),
+        "user_password_reset",
+        "user",
+        &id.to_string(),
+        json!({}),
+        &ip,
+    )
+    .await;
     Ok(Json(json!({ "ok": true })))
 }

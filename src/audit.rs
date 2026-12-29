@@ -40,7 +40,16 @@ pub async fn record(
     ip: &str,
 ) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
-    insert_audit(&mut conn, user_id, action, entity_type, entity_id, &details, ip).await
+    insert_audit(
+        &mut conn,
+        user_id,
+        action,
+        entity_type,
+        entity_id,
+        &details,
+        ip,
+    )
+    .await
 }
 
 /// Write an audit row inside an existing transaction.

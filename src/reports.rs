@@ -17,7 +17,10 @@ use crate::{
     auth::AuthUser,
     error::{ApiError, ApiResult},
     state::{client_ip, AppState},
-    tickets::{assert_assigned_officer, assert_can_view, fetch_ticket, fetch_ticket_for_update, resolve_ticket_id},
+    tickets::{
+        assert_assigned_officer, assert_can_view, fetch_ticket, fetch_ticket_for_update,
+        resolve_ticket_id,
+    },
 };
 
 #[derive(Deserialize)]
@@ -45,7 +48,9 @@ pub async fn put_draft(
     let ticket = fetch_ticket(&state.pool, ticket_id).await?;
     assert_assigned_officer(&user, &ticket)?;
     if ticket.is_closed() {
-        return Err(ApiError::conflict("ticket is closed; report can no longer be edited"));
+        return Err(ApiError::conflict(
+            "ticket is closed; report can no longer be edited",
+        ));
     }
     sqlx::query(
         "INSERT INTO reports (ticket_id, version, status, draft_data) VALUES ($1, 0, 'draft', $2) \
@@ -68,11 +73,13 @@ pub async fn get_draft(
     let ticket_id = resolve_ticket_id(&state.pool, &param).await?;
     let ticket = fetch_ticket(&state.pool, ticket_id).await?;
     assert_can_view(&state.pool, &user, &ticket).await?;
-    let row = sqlx::query("SELECT draft_data, updated_at FROM reports WHERE ticket_id = $1 AND version = 0")
-        .bind(ticket_id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(ApiError::from)?;
+    let row = sqlx::query(
+        "SELECT draft_data, updated_at FROM reports WHERE ticket_id = $1 AND version = 0",
+    )
+    .bind(ticket_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(ApiError::from)?;
     match row {
         Some(r) => Ok(Json(json!({
             "draft_data": r.try_get::<Option<Value>, _>("draft_data").map_err(ApiError::from)?,
@@ -112,7 +119,10 @@ pub async fn submit_report(
     if html.chars().count() > 1_000_000 {
         return Err(ApiError::bad_request("html_snapshot is too large"));
     }
-    let source = req.source.clone().unwrap_or_else(|| "generated".to_string());
+    let source = req
+        .source
+        .clone()
+        .unwrap_or_else(|| "generated".to_string());
 
     let ticket_id = resolve_ticket_id(&state.pool, &param).await?;
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
@@ -122,18 +132,21 @@ pub async fn submit_report(
         return Err(ApiError::conflict("ticket is closed"));
     }
 
-    let max_version: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM reports WHERE ticket_id = $1")
-        .bind(ticket_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(ApiError::from)?;
+    let max_version: i32 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM reports WHERE ticket_id = $1")
+            .bind(ticket_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
     let new_version = (max_version + 1).max(1);
 
-    sqlx::query("UPDATE reports SET status = 'superseded' WHERE ticket_id = $1 AND status = 'submitted'")
-        .bind(ticket_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(ApiError::from)?;
+    sqlx::query(
+        "UPDATE reports SET status = 'superseded' WHERE ticket_id = $1 AND status = 'submitted'",
+    )
+    .bind(ticket_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::from)?;
     sqlx::query(
         "INSERT INTO reports (ticket_id, version, status, draft_data, plain_text, html_snapshot, submitted_by, submitted_at) \
          VALUES ($1, $2, 'submitted', $3, $4, $5, $6, now())",
@@ -154,15 +167,31 @@ pub async fn submit_report(
         .map_err(ApiError::from)?;
 
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "report_submitted", &json!({ "version": new_version, "source": source }))
-        .await
-        .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_report_submitted", "ticket", &ticket_id.to_string(), &json!({ "version": new_version }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "report_submitted",
+        &json!({ "version": new_version, "source": source }),
+    )
+    .await
+    .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_report_submitted",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({ "version": new_version }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
 
-    Ok(Json(json!({ "ok": true, "version": new_version, "status": "report_submitted" })))
+    Ok(Json(
+        json!({ "ok": true, "version": new_version, "status": "report_submitted" }),
+    ))
 }
 
 /// Latest submitted report (assigned officer or in-scope management).

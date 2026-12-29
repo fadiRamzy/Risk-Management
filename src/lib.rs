@@ -81,28 +81,76 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
         .route("/api/auth/change-password", post(auth::change_password))
-        .route("/api/users", get(users::list_users).post(users::create_user))
-        .route("/api/users/{id}", get(users::get_user).patch(users::update_user))
+        .route(
+            "/api/users",
+            get(users::list_users).post(users::create_user),
+        )
+        .route(
+            "/api/users/{id}",
+            get(users::get_user).patch(users::update_user),
+        )
         .route("/api/users/{id}/password", post(users::set_password))
-        .route("/api/governorates", get(geo::list_governorates).post(geo::create_governorate))
-        .route("/api/regions", get(geo::list_regions).post(geo::create_region))
-        .route("/api/branches", get(geo::list_branches).post(geo::create_branch))
-        .route("/api/tickets", get(tickets::list_tickets).post(tickets::create_ticket))
+        .route(
+            "/api/governorates",
+            get(geo::list_governorates).post(geo::create_governorate),
+        )
+        .route(
+            "/api/regions",
+            get(geo::list_regions).post(geo::create_region),
+        )
+        .route(
+            "/api/branches",
+            get(geo::list_branches).post(geo::create_branch),
+        )
+        .route(
+            "/api/tickets",
+            get(tickets::list_tickets).post(tickets::create_ticket),
+        )
         .route("/api/tickets/{id}", get(tickets::ticket_detail))
         .route("/api/tickets/{id}/assign", post(tickets::assign_ticket))
-        .route("/api/tickets/{id}/reschedule", post(tickets::reschedule_ticket))
-        .route("/api/tickets/{id}/record-admin-approval", post(tickets::record_admin_approval))
-        .route("/api/tickets/{id}/record-availability", post(tickets::record_availability))
-        .route("/api/tickets/{id}/movement/start", post(tickets::start_movement))
+        .route(
+            "/api/tickets/{id}/reschedule",
+            post(tickets::reschedule_ticket),
+        )
+        .route(
+            "/api/tickets/{id}/record-admin-approval",
+            post(tickets::record_admin_approval),
+        )
+        .route(
+            "/api/tickets/{id}/record-availability",
+            post(tickets::record_availability),
+        )
+        .route(
+            "/api/tickets/{id}/movement/start",
+            post(tickets::start_movement),
+        )
         .route("/api/tickets/{id}/visit/start", post(tickets::start_visit))
-        .route("/api/tickets/{id}/visit/complete", post(tickets::complete_visit))
+        .route(
+            "/api/tickets/{id}/visit/complete",
+            post(tickets::complete_visit),
+        )
         .route("/api/tickets/{id}/notes", post(tickets::add_note))
-        .route("/api/tickets/{id}/review/request-correction", post(tickets::request_correction))
-        .route("/api/tickets/{id}/review/final-decision", post(tickets::final_decision))
+        .route(
+            "/api/tickets/{id}/review/request-correction",
+            post(tickets::request_correction),
+        )
+        .route(
+            "/api/tickets/{id}/review/final-decision",
+            post(tickets::final_decision),
+        )
         .route("/api/tickets/{id}/cancel", post(tickets::cancel_ticket))
-        .route("/api/tickets/{id}/activities", get(tickets::list_activities))
-        .route("/api/tickets/{id}/report-draft", get(reports::get_draft).put(reports::put_draft))
-        .route("/api/tickets/{id}/report/submit", post(reports::submit_report))
+        .route(
+            "/api/tickets/{id}/activities",
+            get(tickets::list_activities),
+        )
+        .route(
+            "/api/tickets/{id}/report-draft",
+            get(reports::get_draft).put(reports::put_draft),
+        )
+        .route(
+            "/api/tickets/{id}/report/submit",
+            post(reports::submit_report),
+        )
         .route("/api/tickets/{id}/report", get(reports::get_latest_report))
         .route("/api/tickets/{id}/reports", get(reports::list_reports))
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))

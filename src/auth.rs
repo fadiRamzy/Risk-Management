@@ -69,7 +69,9 @@ pub fn validate_email(email: &str) -> ApiResult<String> {
     let ok = cleaned.len() >= 5
         && cleaned.len() <= 254
         && cleaned.contains('@')
-        && cleaned.rsplit('@').next().map_or(false, |domain| domain.contains('.') && !domain.starts_with('.'))
+        && cleaned.rsplit('@').next().map_or(false, |domain| {
+            domain.contains('.') && !domain.starts_with('.')
+        })
         && !cleaned.contains(char::is_whitespace);
     if !ok {
         return Err(ApiError::bad_request("invalid email address"));
@@ -89,7 +91,13 @@ pub struct Claims {
     pub jti: String,
 }
 
-pub fn issue_token(state: &AppState, user_id: Uuid, email: &str, role: Role, token_version: i32) -> ApiResult<String> {
+pub fn issue_token(
+    state: &AppState,
+    user_id: Uuid,
+    email: &str,
+    role: Role,
+    token_version: i32,
+) -> ApiResult<String> {
     let now = Utc::now().timestamp();
     let claims = Claims {
         sub: user_id.to_string(),
@@ -122,11 +130,13 @@ fn verify_token(state: &AppState, token: &str) -> ApiResult<Claims> {
 
 pub fn session_cookie_header(state: &AppState, token: &str) -> HeaderValue {
     let max_age = state.config.token_ttl_hours * 3600;
-    let mut value = format!("{SESSION_COOKIE}={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={max_age}");
+    let mut value =
+        format!("{SESSION_COOKIE}={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={max_age}");
     if state.config.cookie_secure {
         value.push_str("; Secure");
     }
-    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("risk_session=; HttpOnly; Path=/"))
+    HeaderValue::from_str(&value)
+        .unwrap_or_else(|_| HeaderValue::from_static("risk_session=; HttpOnly; Path=/"))
 }
 
 pub fn clear_cookie_header(state: &AppState) -> HeaderValue {
@@ -134,7 +144,8 @@ pub fn clear_cookie_header(state: &AppState) -> HeaderValue {
     if state.config.cookie_secure {
         value.push_str("; Secure");
     }
-    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("risk_session=; HttpOnly; Path=/; Max-Age=0"))
+    HeaderValue::from_str(&value)
+        .unwrap_or_else(|_| HeaderValue::from_static("risk_session=; HttpOnly; Path=/; Max-Age=0"))
 }
 
 fn token_from_headers(headers: &HeaderMap) -> Option<String> {
@@ -274,8 +285,19 @@ pub async fn login(
         return Err(ApiError::bad_request("email and password are required"));
     }
     if !state.login_allowed(&ip, &email) {
-        let _ = audit::record(&state.pool, None, "auth_login_rate_limited", "user", "", json!({ "email": email }), &ip).await;
-        return Err(ApiError::too_many_requests("too many failed attempts; try again later"));
+        let _ = audit::record(
+            &state.pool,
+            None,
+            "auth_login_rate_limited",
+            "user",
+            "",
+            json!({ "email": email }),
+            &ip,
+        )
+        .await;
+        return Err(ApiError::too_many_requests(
+            "too many failed attempts; try again later",
+        ));
     }
 
     let row = sqlx::query(
@@ -289,7 +311,16 @@ pub async fn login(
 
     async fn record_login_failure(state: &AppState, ip: &str, email: &str, user_id: Option<Uuid>) {
         state.login_failed(ip, email);
-        let _ = audit::record(&state.pool, user_id, "auth_login_failed", "user", "", json!({ "email": email }), ip).await;
+        let _ = audit::record(
+            &state.pool,
+            user_id,
+            "auth_login_failed",
+            "user",
+            "",
+            json!({ "email": email }),
+            ip,
+        )
+        .await;
     }
 
     let row = match row {
@@ -317,7 +348,16 @@ pub async fn login(
     let user_email: String = row.try_get("email").map_err(ApiError::from)?;
     let token = issue_token(&state, user_id, &user_email, role, token_version)?;
 
-    let _ = audit::record(&state.pool, Some(user_id), "auth_login", "user", &user_id.to_string(), json!({}), &ip).await;
+    let _ = audit::record(
+        &state.pool,
+        Some(user_id),
+        "auth_login",
+        "user",
+        &user_id.to_string(),
+        json!({}),
+        &ip,
+    )
+    .await;
 
     let user = AuthUser {
         id: user_id,
@@ -351,12 +391,20 @@ pub async fn logout(
         .bind(user.id)
         .execute(&state.pool)
         .await;
-    let _ = audit::record(&state.pool, Some(user.id), "auth_logout", "user", &user.id.to_string(), json!({}), &ip).await;
+    let _ = audit::record(
+        &state.pool,
+        Some(user.id),
+        "auth_logout",
+        "user",
+        &user.id.to_string(),
+        json!({}),
+        &ip,
+    )
+    .await;
     let mut response = Json(json!({ "ok": true })).into_response();
-    response.headers_mut().append(
-        axum::http::header::SET_COOKIE,
-        clear_cookie_header(&state),
-    );
+    response
+        .headers_mut()
+        .append(axum::http::header::SET_COOKIE, clear_cookie_header(&state));
     Ok(response)
 }
 
@@ -397,17 +445,25 @@ pub async fn change_password(
     .execute(&state.pool)
     .await
     .map_err(ApiError::from)?;
-    let _ = audit::record(&state.pool, Some(user.id), "auth_password_changed", "user", &user.id.to_string(), json!({}), &ip).await;
+    let _ = audit::record(
+        &state.pool,
+        Some(user.id),
+        "auth_password_changed",
+        "user",
+        &user.id.to_string(),
+        json!({}),
+        &ip,
+    )
+    .await;
 
     let mut response = Json(json!({
         "ok": true,
         "message": "password changed; please sign in again"
     }))
     .into_response();
-    response.headers_mut().append(
-        axum::http::header::SET_COOKIE,
-        clear_cookie_header(&state),
-    );
+    response
+        .headers_mut()
+        .append(axum::http::header::SET_COOKIE, clear_cookie_header(&state));
     Ok(response)
 }
 
@@ -420,14 +476,20 @@ mod tests {
         let hash = hash_password("correct horse battery staple").expect("hash");
         assert!(verify_password("correct horse battery staple", &hash));
         assert!(!verify_password("wrong password value", &hash));
-        assert!(!verify_password("correct horse battery staple", "not-a-real-hash"));
+        assert!(!verify_password(
+            "correct horse battery staple",
+            "not-a-real-hash"
+        ));
     }
 
     #[test]
     fn password_policy_and_email_validation() {
         assert!(assert_password_policy("short").is_err());
         assert!(assert_password_policy("long-enough-password").is_ok());
-        assert_eq!(validate_email("  User@Cash-EG.org ").expect("email"), "user@cash-eg.org");
+        assert_eq!(
+            validate_email("  User@Cash-EG.org ").expect("email"),
+            "user@cash-eg.org"
+        );
         assert!(validate_email("not-an-email").is_err());
         assert!(validate_email("a@b").is_err());
     }

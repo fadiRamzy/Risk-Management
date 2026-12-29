@@ -95,7 +95,10 @@ async fn http(
     }
     req.push_str("\r\n");
     req.push_str(&body_str);
-    stream.write_all(req.as_bytes()).await.expect("write request");
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .expect("write request");
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await.expect("read response");
     let text = String::from_utf8_lossy(&buf).to_string();
@@ -256,7 +259,14 @@ async fn make_ticket(
 }
 
 async fn get_ticket(addr: SocketAddr, cookie: &str, code: &str) -> Resp {
-    http(addr, "GET", &format!("/api/tickets/{code}"), Some(cookie), None).await
+    http(
+        addr,
+        "GET",
+        &format!("/api/tickets/{code}"),
+        Some(cookie),
+        None,
+    )
+    .await
 }
 
 fn ticket_status(resp: &Resp) -> String {
@@ -283,75 +293,205 @@ async fn lifecycle_full_workflow() {
     let base = format!("/api/tickets/{code}");
 
     // Availability before admin approval must conflict.
-    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/record-availability"),
+        Some(&off),
+        Some(&json!({"status":"available"})),
+    )
+    .await;
     expect_status(&r, 409, "availability before approval");
 
     // Record external admin approval, then customer unavailable.
-    let r = http(srv.addr, "POST", &format!("{base}/record-admin-approval"), Some(&off), Some(&json!({"status":"approved","note":"تم خارج المنصة"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/record-admin-approval"),
+        Some(&off),
+        Some(&json!({"status":"approved","note":"تم خارج المنصة"})),
+    )
+    .await;
     expect_status(&r, 200, "record admin approval");
-    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"unavailable","note":"مسافر"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/record-availability"),
+        Some(&off),
+        Some(&json!({"status":"unavailable","note":"مسافر"})),
+    )
+    .await;
     expect_status(&r, 200, "record unavailable");
     let d = get_ticket(srv.addr, &mgr, &code).await;
     assert_eq!(ticket_status(&d), "awaiting_reschedule");
 
     // Manager postpones: new date, history kept (2 schedule rows), availability reset.
-    let r = http(srv.addr, "POST", &format!("{base}/reschedule"), Some(&mgr), Some(&json!({"scheduled_visit_date":"2027-01-17","reason":"العميل غير متاح"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/reschedule"),
+        Some(&mgr),
+        Some(&json!({"scheduled_visit_date":"2027-01-17","reason":"العميل غير متاح"})),
+    )
+    .await;
     expect_status(&r, 200, "reschedule");
     let d = get_ticket(srv.addr, &mgr, &code).await;
     let v = d.json();
-    assert_eq!(v["schedules"].as_array().expect("schedules").len(), 2, "schedule history kept");
+    assert_eq!(
+        v["schedules"].as_array().expect("schedules").len(),
+        2,
+        "schedule history kept"
+    );
     assert_eq!(v["ticket"]["scheduled_visit_date"], "2027-01-17");
-    assert_eq!(v["ticket"]["availability_status"], "unknown", "availability reconfirmation required");
+    assert_eq!(
+        v["ticket"]["availability_status"], "unknown",
+        "availability reconfirmation required"
+    );
 
     // Reconfirm availability, movement, visit.
-    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/record-availability"),
+        Some(&off),
+        Some(&json!({"status":"available"})),
+    )
+    .await;
     expect_status(&r, 200, "record available after reschedule");
-    assert_eq!(ticket_status(&get_ticket(srv.addr, &off, &code).await), "scheduled");
-    for (step, want) in [("movement/start", "en_route"), ("visit/start", "visit_in_progress"), ("visit/complete", "visit_completed")] {
-        let r = http(srv.addr, "POST", &format!("{base}/{step}"), Some(&off), Some(&json!({}))).await;
+    assert_eq!(
+        ticket_status(&get_ticket(srv.addr, &off, &code).await),
+        "scheduled"
+    );
+    for (step, want) in [
+        ("movement/start", "en_route"),
+        ("visit/start", "visit_in_progress"),
+        ("visit/complete", "visit_completed"),
+    ] {
+        let r = http(
+            srv.addr,
+            "POST",
+            &format!("{base}/{step}"),
+            Some(&off),
+            Some(&json!({})),
+        )
+        .await;
         expect_status(&r, 200, step);
-        assert_eq!(ticket_status(&get_ticket(srv.addr, &off, &code).await), want, "{step} status");
+        assert_eq!(
+            ticket_status(&get_ticket(srv.addr, &off, &code).await),
+            want,
+            "{step} status"
+        );
     }
 
     // Report draft + submission v1, correction, resubmission v2.
     let plain1 = "تقرير اختبار — الإصدار الأول";
-    let r = http(srv.addr, "PUT", &format!("{base}/report-draft"), Some(&off), Some(&json!({"draft_data":{"clientName":"عميل"}}))).await;
+    let r = http(
+        srv.addr,
+        "PUT",
+        &format!("{base}/report-draft"),
+        Some(&off),
+        Some(&json!({"draft_data":{"clientName":"عميل"}})),
+    )
+    .await;
     expect_status(&r, 200, "put draft");
     let r = http(srv.addr, "POST", &format!("{base}/report/submit"), Some(&off), Some(&json!({"draft_data":{"clientName":"عميل"},"plain_text":plain1,"html_snapshot":"<p>x</p>"}))).await;
     expect_status(&r, 200, "submit v1");
     assert_eq!(r.json()["version"], 1);
-    let r = http(srv.addr, "POST", &format!("{base}/review/request-correction"), Some(&mgr), Some(&json!({"comment":"يرجى مراجعة البند الثاني"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/review/request-correction"),
+        Some(&mgr),
+        Some(&json!({"comment":"يرجى مراجعة البند الثاني"})),
+    )
+    .await;
     expect_status(&r, 200, "request correction");
-    assert_eq!(ticket_status(&get_ticket(srv.addr, &mgr, &code).await), "correction_requested");
+    assert_eq!(
+        ticket_status(&get_ticket(srv.addr, &mgr, &code).await),
+        "correction_requested"
+    );
     let plain2 = "تقرير اختبار — الإصدار الثاني المصحح";
-    let r = http(srv.addr, "POST", &format!("{base}/report/submit"), Some(&off), Some(&json!({"plain_text":plain2,"html_snapshot":"<p>y</p>"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/report/submit"),
+        Some(&off),
+        Some(&json!({"plain_text":plain2,"html_snapshot":"<p>y</p>"})),
+    )
+    .await;
     expect_status(&r, 200, "submit v2");
     assert_eq!(r.json()["version"], 2);
     let r = http(srv.addr, "GET", &format!("{base}/report"), Some(&mgr), None).await;
     expect_status(&r, 200, "get latest report");
-    assert_eq!(r.json()["plain_text"], plain2, "server stores submitted text verbatim");
-    let r = http(srv.addr, "GET", &format!("{base}/reports"), Some(&mgr), None).await;
+    assert_eq!(
+        r.json()["plain_text"],
+        plain2,
+        "server stores submitted text verbatim"
+    );
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("{base}/reports"),
+        Some(&mgr),
+        None,
+    )
+    .await;
     let versions: Vec<Value> = r.json()["reports"].as_array().expect("reports").clone();
-    assert!(versions.iter().any(|x| x["version"] == 1 && x["status"] == "superseded"), "v1 superseded: {versions:?}");
-    assert!(versions.iter().any(|x| x["version"] == 2 && x["status"] == "submitted"), "v2 submitted");
+    assert!(
+        versions
+            .iter()
+            .any(|x| x["version"] == 1 && x["status"] == "superseded"),
+        "v1 superseded: {versions:?}"
+    );
+    assert!(
+        versions
+            .iter()
+            .any(|x| x["version"] == 2 && x["status"] == "submitted"),
+        "v2 submitted"
+    );
 
     // Final decision closes the ticket; further officer actions conflict.
     let r = http(srv.addr, "POST", &format!("{base}/review/final-decision"), Some(&mgr), Some(&json!({"final_evaluation_amount":"150000","final_decision":"approved","review_comment":"موافقة"}))).await;
     expect_status(&r, 200, "final decision");
     let d = get_ticket(srv.addr, &mgr, &code).await;
     assert_eq!(ticket_status(&d), "closed");
-    assert!(d.json()["ticket"]["final_evaluation_amount"].as_str().unwrap_or("").contains("150000"));
-    let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+    assert!(d.json()["ticket"]["final_evaluation_amount"]
+        .as_str()
+        .unwrap_or("")
+        .contains("150000"));
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("{base}/record-availability"),
+        Some(&off),
+        Some(&json!({"status":"available"})),
+    )
+    .await;
     expect_status(&r, 409, "closed ticket rejects officer actions");
 
     // Activity log is chronological and complete.
     let actions: Vec<&str> = d.json()["activities"]
-        .as_array().expect("activities")
+        .as_array()
+        .expect("activities")
         .iter()
         .filter_map(|a| a["action"].as_str())
         .collect();
-    for want in ["created", "admin_approval_recorded", "availability_recorded", "rescheduled", "movement_started", "visit_started", "visit_completed", "report_submitted", "correction_requested", "final_decision_recorded"] {
-        assert!(actions.contains(&want), "activity {want} present in {actions:?}");
+    for want in [
+        "created",
+        "admin_approval_recorded",
+        "availability_recorded",
+        "rescheduled",
+        "movement_started",
+        "visit_started",
+        "visit_completed",
+        "report_submitted",
+        "correction_requested",
+        "final_decision_recorded",
+    ] {
+        assert!(
+            actions.contains(&want),
+            "activity {want} present in {actions:?}"
+        );
     }
 
     // Audit history rows cannot be UPDATEd (migration 03 triggers).
@@ -371,7 +511,11 @@ async fn lifecycle_full_workflow() {
 }
 
 fn code_id(detail: &Resp) -> Uuid {
-    detail.json()["ticket"]["id"].as_str().expect("id").parse().expect("uuid")
+    detail.json()["ticket"]["id"]
+        .as_str()
+        .expect("id")
+        .parse()
+        .expect("uuid")
 }
 
 #[tokio::test]
@@ -390,35 +534,109 @@ async fn role_matrix_officers() {
     let cook_b = login_cookie(srv.addr, &email_b, PASSWORD).await;
     let cook_senior = login_cookie(srv.addr, &senior_email, PASSWORD).await;
 
-    let (ticket_uuid, code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, officer_a, mgr_id).await;
+    let (ticket_uuid, code) =
+        make_ticket(srv.addr, &mgr, &geo, geo.branch1, officer_a, mgr_id).await;
 
     // Assigned officer (by code and by UUID) and assigned senior (own ticket) work.
-    expect_status(&get_ticket(srv.addr, &cook_a, &code).await, 200, "officer A by code");
-    expect_status(&get_ticket(srv.addr, &cook_a, &ticket_uuid).await, 200, "officer A by uuid");
-    let (_su, senior_code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, senior_id, mgr_id).await;
-    expect_status(&get_ticket(srv.addr, &cook_senior, &senior_code).await, 200, "senior own ticket");
+    expect_status(
+        &get_ticket(srv.addr, &cook_a, &code).await,
+        200,
+        "officer A by code",
+    );
+    expect_status(
+        &get_ticket(srv.addr, &cook_a, &ticket_uuid).await,
+        200,
+        "officer A by uuid",
+    );
+    let (_su, senior_code) =
+        make_ticket(srv.addr, &mgr, &geo, geo.branch1, senior_id, mgr_id).await;
+    expect_status(
+        &get_ticket(srv.addr, &cook_senior, &senior_code).await,
+        200,
+        "senior own ticket",
+    );
 
     // Unassigned officer/senior: uniform 404 on every ticket-scoped surface.
-    expect_status(&get_ticket(srv.addr, &cook_b, &code).await, 404, "officer B detail");
-    expect_status(&get_ticket(srv.addr, &cook_senior, &code).await, 404, "unassigned senior detail");
-    let r = http(srv.addr, "PUT", &format!("/api/tickets/{code}/report-draft"), Some(&cook_b), Some(&json!({"draft_data":{}}))).await;
+    expect_status(
+        &get_ticket(srv.addr, &cook_b, &code).await,
+        404,
+        "officer B detail",
+    );
+    expect_status(
+        &get_ticket(srv.addr, &cook_senior, &code).await,
+        404,
+        "unassigned senior detail",
+    );
+    let r = http(
+        srv.addr,
+        "PUT",
+        &format!("/api/tickets/{code}/report-draft"),
+        Some(&cook_b),
+        Some(&json!({"draft_data":{}})),
+    )
+    .await;
     expect_status(&r, 404, "officer B draft");
-    let r = http(srv.addr, "POST", &format!("/api/tickets/{code}/report/submit"), Some(&cook_b), Some(&json!({"plain_text":"x"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("/api/tickets/{code}/report/submit"),
+        Some(&cook_b),
+        Some(&json!({"plain_text":"x"})),
+    )
+    .await;
     expect_status(&r, 404, "officer B submit");
-    let r = http(srv.addr, "POST", &format!("/api/tickets/{code}/movement/start"), Some(&cook_b), Some(&json!({}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("/api/tickets/{code}/movement/start"),
+        Some(&cook_b),
+        Some(&json!({})),
+    )
+    .await;
     expect_status(&r, 404, "officer B movement");
-    let r = http(srv.addr, "GET", &format!("/api/tickets/{code}/activities"), Some(&cook_b), None).await;
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/tickets/{code}/activities"),
+        Some(&cook_b),
+        None,
+    )
+    .await;
     expect_status(&r, 404, "officer B activities");
 
     // Lists are scoped server-side.
-    let r = http(srv.addr, "GET", "/api/tickets?limit=200", Some(&cook_b), None).await;
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/tickets?limit=200",
+        Some(&cook_b),
+        None,
+    )
+    .await;
     expect_status(&r, 200, "officer B list");
-    assert!(!r.body.contains(&code), "officer B list must not contain A's ticket");
-    let r = http(srv.addr, "GET", "/api/tickets?limit=200", Some(&cook_a), None).await;
+    assert!(
+        !r.body.contains(&code),
+        "officer B list must not contain A's ticket"
+    );
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/tickets?limit=200",
+        Some(&cook_a),
+        None,
+    )
+    .await;
     assert!(r.body.contains(&code), "officer A list contains own ticket");
 
     // Officers cannot create tickets or use the directory.
-    let r = http(srv.addr, "POST", "/api/tickets", Some(&cook_a), Some(&json!({}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/tickets",
+        Some(&cook_a),
+        Some(&json!({})),
+    )
+    .await;
     expect_status(&r, 403, "officer create ticket");
     let r = http(srv.addr, "GET", "/api/users", Some(&cook_a), None).await;
     expect_status(&r, 403, "officer user directory");
@@ -436,24 +654,72 @@ async fn role_matrix_management_equal() {
     let off = login_cookie(srv.addr, &officer_email, PASSWORD).await;
     let geo = make_geo(&srv.pool).await;
 
-    for role in ["risk_team_leader", "risk_supervisor", "risk_area_manager", "risk_department_manager"] {
+    for role in [
+        "risk_team_leader",
+        "risk_supervisor",
+        "risk_area_manager",
+        "risk_department_manager",
+    ] {
         let (mgr_id, mgr_email) = make_user(&srv.pool, role, "national").await;
         let mgr = login_cookie(srv.addr, &mgr_email, PASSWORD).await;
         let (_u, code) = make_ticket(srv.addr, &mgr, &geo, geo.branch1, officer_id, mgr_id).await;
         let base = format!("/api/tickets/{code}");
-        expect_status(&get_ticket(srv.addr, &mgr, &code).await, 200, &format!("{role} views ticket"));
+        expect_status(
+            &get_ticket(srv.addr, &mgr, &code).await,
+            200,
+            &format!("{role} views ticket"),
+        );
 
-        let r = http(srv.addr, "POST", &format!("{base}/record-admin-approval"), Some(&off), Some(&json!({"status":"approved"}))).await;
+        let r = http(
+            srv.addr,
+            "POST",
+            &format!("{base}/record-admin-approval"),
+            Some(&off),
+            Some(&json!({"status":"approved"})),
+        )
+        .await;
         expect_status(&r, 200, &format!("{role}: officer approval"));
-        let r = http(srv.addr, "POST", &format!("{base}/record-availability"), Some(&off), Some(&json!({"status":"available"}))).await;
+        let r = http(
+            srv.addr,
+            "POST",
+            &format!("{base}/record-availability"),
+            Some(&off),
+            Some(&json!({"status":"available"})),
+        )
+        .await;
         expect_status(&r, 200, &format!("{role}: officer availability"));
-        let r = http(srv.addr, "POST", &format!("{base}/visit/start"), Some(&off), Some(&json!({}))).await;
+        let r = http(
+            srv.addr,
+            "POST",
+            &format!("{base}/visit/start"),
+            Some(&off),
+            Some(&json!({})),
+        )
+        .await;
         expect_status(&r, 200, &format!("{role}: visit start"));
-        let r = http(srv.addr, "POST", &format!("{base}/visit/complete"), Some(&off), Some(&json!({}))).await;
+        let r = http(
+            srv.addr,
+            "POST",
+            &format!("{base}/visit/complete"),
+            Some(&off),
+            Some(&json!({})),
+        )
+        .await;
         expect_status(&r, 200, &format!("{role}: visit complete"));
-        let r = http(srv.addr, "POST", &format!("{base}/review/final-decision"), Some(&mgr), Some(&json!({"final_evaluation_amount":"90000","final_decision":"approved"}))).await;
+        let r = http(
+            srv.addr,
+            "POST",
+            &format!("{base}/review/final-decision"),
+            Some(&mgr),
+            Some(&json!({"final_evaluation_amount":"90000","final_decision":"approved"})),
+        )
+        .await;
         expect_status(&r, 200, &format!("{role}: final decision"));
-        assert_eq!(ticket_status(&get_ticket(srv.addr, &mgr, &code).await), "closed", "{role} closed");
+        assert_eq!(
+            ticket_status(&get_ticket(srv.addr, &mgr, &code).await),
+            "closed",
+            "{role} closed"
+        );
     }
     srv.task.abort();
 }
@@ -482,12 +748,37 @@ async fn scoped_manager_isolation() {
     let (_u1, code1) = make_ticket(srv.addr, &dept, &geo, geo.branch1, officer_id, dept_id).await;
     let (_u2, code2) = make_ticket(srv.addr, &dept, &geo, geo.branch2, officer_id, dept_id).await;
 
-    expect_status(&get_ticket(srv.addr, &scoped, &code1).await, 200, "scoped mgr in-scope detail");
-    expect_status(&get_ticket(srv.addr, &scoped, &code2).await, 404, "scoped mgr out-of-scope detail hidden");
-    let r = http(srv.addr, "GET", "/api/tickets?limit=200", Some(&scoped), None).await;
+    expect_status(
+        &get_ticket(srv.addr, &scoped, &code1).await,
+        200,
+        "scoped mgr in-scope detail",
+    );
+    expect_status(
+        &get_ticket(srv.addr, &scoped, &code2).await,
+        404,
+        "scoped mgr out-of-scope detail hidden",
+    );
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/tickets?limit=200",
+        Some(&scoped),
+        None,
+    )
+    .await;
     expect_status(&r, 200, "scoped mgr list");
-    assert!(r.body.contains(&code1) && !r.body.contains(&code2), "scoped list filters by geography");
-    let r = http(srv.addr, "POST", &format!("/api/tickets/{code2}/reschedule"), Some(&scoped), Some(&json!({"scheduled_visit_date":"2027-02-01"}))).await;
+    assert!(
+        r.body.contains(&code1) && !r.body.contains(&code2),
+        "scoped list filters by geography"
+    );
+    let r = http(
+        srv.addr,
+        "POST",
+        &format!("/api/tickets/{code2}/reschedule"),
+        Some(&scoped),
+        Some(&json!({"scheduled_visit_date":"2027-02-01"})),
+    )
+    .await;
     expect_status(&r, 404, "scoped mgr cannot reschedule out-of-scope");
 
     // Scoped manager cannot create tickets outside scope; national can.
@@ -508,25 +799,76 @@ async fn auth_flow_and_revocation() {
     };
     let (_id, email) = make_user(&srv.pool, "risk_officer", "scoped").await;
 
-    let r = http(srv.addr, "POST", "/api/auth/login", None, Some(&json!({"email":email,"password":"wrong-password"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(&json!({"email":email,"password":"wrong-password"})),
+    )
+    .await;
     expect_status(&r, 401, "wrong password");
-    let r = http(srv.addr, "POST", "/api/auth/login", None, Some(&json!({"email":"nobody@test.local","password":"whatever-123"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(&json!({"email":"nobody@test.local","password":"whatever-123"})),
+    )
+    .await;
     expect_status(&r, 401, "unknown email");
 
     let cookie1 = login_cookie(srv.addr, &email, PASSWORD).await;
-    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie1), None).await, 200, "me with cookie");
+    expect_status(
+        &http(srv.addr, "GET", "/api/auth/me", Some(&cookie1), None).await,
+        200,
+        "me with cookie",
+    );
 
-    let r = http(srv.addr, "POST", "/api/auth/change-password", Some(&cookie1), Some(&json!({"current_password":"nope-nope-nope","new_password":"new-password-123"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/change-password",
+        Some(&cookie1),
+        Some(&json!({"current_password":"nope-nope-nope","new_password":"new-password-123"})),
+    )
+    .await;
     expect_status(&r, 401, "change with wrong current");
-    let r = http(srv.addr, "POST", "/api/auth/change-password", Some(&cookie1), Some(&json!({"current_password":PASSWORD,"new_password":"new-password-123"}))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/change-password",
+        Some(&cookie1),
+        Some(&json!({"current_password":PASSWORD,"new_password":"new-password-123"})),
+    )
+    .await;
     expect_status(&r, 200, "change password");
-    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie1), None).await, 401, "old token revoked after change");
+    expect_status(
+        &http(srv.addr, "GET", "/api/auth/me", Some(&cookie1), None).await,
+        401,
+        "old token revoked after change",
+    );
 
     let cookie2 = login_cookie(srv.addr, &email, "new-password-123").await;
-    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie2), None).await, 200, "re-login works");
-    let r = http(srv.addr, "POST", "/api/auth/logout", Some(&cookie2), Some(&json!({}))).await;
+    expect_status(
+        &http(srv.addr, "GET", "/api/auth/me", Some(&cookie2), None).await,
+        200,
+        "re-login works",
+    );
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/logout",
+        Some(&cookie2),
+        Some(&json!({})),
+    )
+    .await;
     expect_status(&r, 200, "logout");
-    expect_status(&http(srv.addr, "GET", "/api/auth/me", Some(&cookie2), None).await, 401, "token revoked after logout");
+    expect_status(
+        &http(srv.addr, "GET", "/api/auth/me", Some(&cookie2), None).await,
+        401,
+        "token revoked after logout",
+    );
 
     srv.task.abort();
 }
@@ -543,10 +885,17 @@ async fn user_admin_permissions_and_redaction() {
     let tl = login_cookie(srv.addr, &tl_email, PASSWORD).await;
 
     let new_email = format!("created-{}@test.local", Uuid::new_v4());
-    let r = http(srv.addr, "POST", "/api/users", Some(&dept), Some(&json!({
-        "email": new_email, "full_name": "Created User", "password": "created-password-1",
-        "role": "risk_officer", "scope_mode": "scoped", "phone": "01012345678", "scopes": [],
-    }))).await;
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/users",
+        Some(&dept),
+        Some(&json!({
+            "email": new_email, "full_name": "Created User", "password": "created-password-1",
+            "role": "risk_officer", "scope_mode": "scoped", "phone": "01012345678", "scopes": [],
+        })),
+    )
+    .await;
     expect_status(&r, 201, "dept manager creates user");
     let r = http(srv.addr, "POST", "/api/users", Some(&tl), Some(&json!({
         "email": format!("x-{}@test.local", Uuid::new_v4()), "full_name": "X", "password": "created-password-1", "role": "risk_officer",
@@ -555,11 +904,24 @@ async fn user_admin_permissions_and_redaction() {
 
     let r = http(srv.addr, "GET", "/api/users", Some(&dept), None).await;
     expect_status(&r, 200, "dept lists users");
-    let entry = r.json()["users"].as_array().expect("users").iter().find(|u| u["email"] == new_email).expect("created user listed");
+    let entry = r.json()["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|u| u["email"] == new_email)
+        .expect("created user listed");
     assert_eq!(entry["phone"], "01012345678", "dept manager sees phone");
     let r = http(srv.addr, "GET", "/api/users", Some(&tl), None).await;
-    let entry = r.json()["users"].as_array().expect("users").iter().find(|u| u["email"] == new_email).expect("created user listed for tl");
-    assert_eq!(entry["phone"], "", "non-privileged manager does not see phone");
+    let entry = r.json()["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|u| u["email"] == new_email)
+        .expect("created user listed for tl");
+    assert_eq!(
+        entry["phone"], "",
+        "non-privileged manager does not see phone"
+    );
 
     srv.task.abort();
 }
@@ -579,12 +941,18 @@ async fn security_headers_present() {
     let page = http(srv.addr, "GET", "/login.html", None, None).await;
     expect_status(&page, 200, "login page");
     let csp = page.header("content-security-policy").unwrap_or("");
-    assert!(csp.contains("default-src 'self'"), "platform CSP present: {csp}");
+    assert!(
+        csp.contains("default-src 'self'"),
+        "platform CSP present: {csp}"
+    );
 
     let reporting = http(srv.addr, "GET", "/reporting/index.html", None, None).await;
     expect_status(&reporting, 200, "reporting page");
     assert_eq!(reporting.header("x-content-type-options"), Some("nosniff"));
-    assert!(reporting.header("content-security-policy").is_none(), "vendored reporting exempt from platform CSP");
+    assert!(
+        reporting.header("content-security-policy").is_none(),
+        "vendored reporting exempt from platform CSP"
+    );
 
     srv.task.abort();
 }

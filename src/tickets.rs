@@ -204,7 +204,10 @@ pub async fn fetch_ticket(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Ticket> {
     ticket_from_row(&row)
 }
 
-pub(crate) async fn fetch_ticket_for_update(conn: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<Ticket> {
+pub(crate) async fn fetch_ticket_for_update(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> ApiResult<Ticket> {
     let row = sqlx::query(&format!("{TICKET_SELECT} WHERE t.id = $1 FOR UPDATE OF t"))
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -218,7 +221,11 @@ pub(crate) async fn fetch_ticket_for_update(conn: &mut sqlx::PgConnection, id: U
 /// Officers: only their assigned tickets. Management: national or in-scope geography.
 /// Access-denied ticket lookups return 404 (not 403) so ticket codes cannot be
 /// used as an existence oracle by users who have no right to see the ticket.
-pub async fn assert_can_view(pool: &sqlx::PgPool, user: &AuthUser, ticket: &Ticket) -> ApiResult<()> {
+pub async fn assert_can_view(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    ticket: &Ticket,
+) -> ApiResult<()> {
     if user.is_officer() {
         if ticket.assigned_officer_id == user.id {
             return Ok(());
@@ -244,9 +251,15 @@ pub fn assert_assigned_officer(user: &AuthUser, ticket: &Ticket) -> ApiResult<()
     }
 }
 
-pub async fn assert_management_scope(pool: &sqlx::PgPool, user: &AuthUser, ticket: &Ticket) -> ApiResult<()> {
+pub async fn assert_management_scope(
+    pool: &sqlx::PgPool,
+    user: &AuthUser,
+    ticket: &Ticket,
+) -> ApiResult<()> {
     if !user.is_management() {
-        return Err(ApiError::forbidden("this action requires a management role"));
+        return Err(ApiError::forbidden(
+            "this action requires a management role",
+        ));
     }
     assert_can_view(pool, user, ticket).await
 }
@@ -285,7 +298,9 @@ pub fn money_to_normalized(value: &Value) -> ApiResult<Option<String>> {
             }
             normalize_money_str(&cleaned).map(Some)
         }
-        _ => Err(ApiError::bad_request("amount must be a number or numeric string")),
+        _ => Err(ApiError::bad_request(
+            "amount must be a number or numeric string",
+        )),
     }
 }
 
@@ -302,11 +317,18 @@ fn normalize_money_str(s: &str) -> ApiResult<String> {
         return Err(ApiError::bad_request("invalid amount"));
     }
     let int_trimmed = int_part.trim_start_matches('0');
-    let int_out = if int_trimmed.is_empty() { "0" } else { int_trimmed };
+    let int_out = if int_trimmed.is_empty() {
+        "0"
+    } else {
+        int_trimmed
+    };
     if frac_part.is_empty() {
         Ok(int_out.to_string())
     } else {
-        Ok(format!("{int_out}.{}", format!("{frac_part:<2}").replace(' ', "0")))
+        Ok(format!(
+            "{int_out}.{}",
+            format!("{frac_part:<2}").replace(' ', "0")
+        ))
     }
 }
 
@@ -370,21 +392,31 @@ pub async fn create_ticket(
     Json(req): Json<CreateTicketRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     if !user.is_management() {
-        return Err(ApiError::forbidden("only management roles can create tickets"));
+        return Err(ApiError::forbidden(
+            "only management roles can create tickets",
+        ));
     }
     let customer_name = req_text(&req.customer_name, "customer_name", 200)?;
     let customer_phone = opt_text(req.customer_phone.clone(), "customer_phone", 32)?;
     let financing_type = opt_text(req.financing_type.clone(), "financing_type", 160)?;
     let application_no = opt_text(req.application_no.clone(), "application_no", 64)?;
     let finance_purpose = opt_text(req.finance_purpose.clone(), "finance_purpose", 500)?;
-    let credit_report_comment = opt_text(req.credit_report_comment.clone(), "credit_report_comment", 5000)?;
+    let credit_report_comment = opt_text(
+        req.credit_report_comment.clone(),
+        "credit_report_comment",
+        5000,
+    )?;
     let application_amount = match &req.application_amount {
         Some(v) => money_to_normalized(v)?,
         None => None,
     };
     let guarantor_details = match &req.guarantor_details {
         Some(v @ Value::Object(_)) => v.clone(),
-        Some(_) => return Err(ApiError::bad_request("guarantor_details must be a JSON object")),
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "guarantor_details must be a JSON object",
+            ))
+        }
         None => json!({}),
     };
     let scheduled_date = match &req.scheduled_visit_date {
@@ -393,28 +425,37 @@ pub async fn create_ticket(
     };
 
     // Branch geography consistency.
-    let branch_row = sqlx::query("SELECT governorate_id, region_id FROM branches WHERE id = $1 AND is_active = TRUE")
-        .bind(req.branch_id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| ApiError::not_found("active branch not found"))?;
-    let branch_gov: Uuid = branch_row.try_get("governorate_id").map_err(ApiError::from)?;
+    let branch_row = sqlx::query(
+        "SELECT governorate_id, region_id FROM branches WHERE id = $1 AND is_active = TRUE",
+    )
+    .bind(req.branch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(ApiError::from)?
+    .ok_or_else(|| ApiError::not_found("active branch not found"))?;
+    let branch_gov: Uuid = branch_row
+        .try_get("governorate_id")
+        .map_err(ApiError::from)?;
     let branch_region: Option<Uuid> = branch_row.try_get("region_id").map_err(ApiError::from)?;
     if branch_gov != req.governorate_id {
-        return Err(ApiError::bad_request("branch does not belong to the selected governorate"));
+        return Err(ApiError::bad_request(
+            "branch does not belong to the selected governorate",
+        ));
     }
     let region_id = req.region_id.or(branch_region);
     if let Some(region) = region_id {
-        let region_gov: Option<Uuid> = sqlx::query_scalar("SELECT governorate_id FROM regions WHERE id = $1")
-            .bind(region)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(ApiError::from)?;
+        let region_gov: Option<Uuid> =
+            sqlx::query_scalar("SELECT governorate_id FROM regions WHERE id = $1")
+                .bind(region)
+                .fetch_optional(&state.pool)
+                .await
+                .map_err(ApiError::from)?;
         match region_gov {
             None => return Err(ApiError::not_found("region not found")),
             Some(g) if g != req.governorate_id => {
-                return Err(ApiError::bad_request("region does not belong to the selected governorate"));
+                return Err(ApiError::bad_request(
+                    "region does not belong to the selected governorate",
+                ));
             }
             _ => {}
         }
@@ -423,13 +464,21 @@ pub async fn create_ticket(
     // People invariants.
     match user_role(&state.pool, req.assigned_officer_id).await? {
         Some(r) if r.is_officer() => {}
-        Some(_) => return Err(ApiError::bad_request("assigned employee must hold a Risk Officer role")),
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "assigned employee must hold a Risk Officer role",
+            ))
+        }
         None => return Err(ApiError::not_found("assigned officer not found")),
     }
     let manager_id = req.responsible_manager_id.unwrap_or(user.id);
     match user_role(&state.pool, manager_id).await? {
         Some(r) if r.is_management() => {}
-        Some(_) => return Err(ApiError::bad_request("responsible manager must hold a management role")),
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "responsible manager must hold a management role",
+            ))
+        }
         None => return Err(ApiError::not_found("responsible manager not found")),
     }
 
@@ -442,7 +491,9 @@ pub async fn create_ticket(
     if !user.is_national() {
         let scopes = load_user_scopes(&state.pool, user.id).await?;
         if !management_can_view(false, &scopes, &geo) {
-            return Err(ApiError::forbidden("ticket geography is outside your scope"));
+            return Err(ApiError::forbidden(
+                "ticket geography is outside your scope",
+            ));
         }
     }
 
@@ -489,17 +540,31 @@ pub async fn create_ticket(
     }
 
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "created", &json!({
-        "public_code": public_code,
-        "assigned_officer_id": req.assigned_officer_id,
-        "responsible_manager_id": manager_id,
-        "scheduled_visit_date": scheduled_date.map(|d| d.to_string()),
-    }))
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "created",
+        &json!({
+            "public_code": public_code,
+            "assigned_officer_id": req.assigned_officer_id,
+            "responsible_manager_id": manager_id,
+            "scheduled_visit_date": scheduled_date.map(|d| d.to_string()),
+        }),
+    )
     .await
     .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_created", "ticket", &ticket_id.to_string(), &json!({ "public_code": public_code }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_created",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({ "public_code": public_code }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
 
     let ticket = fetch_ticket(&state.pool, ticket_id).await?;
@@ -545,35 +610,61 @@ pub async fn list_tickets(
     let mut builder = sqlx::QueryBuilder::new(format!("{TICKET_SELECT} WHERE 1 = 1"));
     // Server-side visibility — never rely on the frontend to filter.
     if user.is_officer() {
-        builder.push(" AND t.assigned_officer_id = ").push_bind(user.id).push(" ");
+        builder
+            .push(" AND t.assigned_officer_id = ")
+            .push_bind(user.id)
+            .push(" ");
     } else if !user.is_national() {
         builder
             .push(" AND EXISTS (SELECT 1 FROM user_scopes us WHERE us.user_id = ")
             .push_bind(user.id)
-            .push(" AND us.governorate_id = t.governorate_id \
+            .push(
+                " AND us.governorate_id = t.governorate_id \
                    AND (us.region_id IS NULL OR us.region_id = t.region_id) \
-                   AND (us.branch_id IS NULL OR us.branch_id = t.branch_id)) ");
+                   AND (us.branch_id IS NULL OR us.branch_id = t.branch_id)) ",
+            );
     }
     if let Some(status) = &q.status {
-        builder.push(" AND t.status = ").push_bind(status.clone()).push(" ");
+        builder
+            .push(" AND t.status = ")
+            .push_bind(status.clone())
+            .push(" ");
     }
     if let Some(gov) = q.governorate_id {
-        builder.push(" AND t.governorate_id = ").push_bind(gov).push(" ");
+        builder
+            .push(" AND t.governorate_id = ")
+            .push_bind(gov)
+            .push(" ");
     }
     if let Some(region) = q.region_id {
-        builder.push(" AND t.region_id = ").push_bind(region).push(" ");
+        builder
+            .push(" AND t.region_id = ")
+            .push_bind(region)
+            .push(" ");
     }
     if let Some(branch) = q.branch_id {
-        builder.push(" AND t.branch_id = ").push_bind(branch).push(" ");
+        builder
+            .push(" AND t.branch_id = ")
+            .push_bind(branch)
+            .push(" ");
     }
     if let Some(officer) = q.assigned_officer_id {
-        builder.push(" AND t.assigned_officer_id = ").push_bind(officer).push(" ");
+        builder
+            .push(" AND t.assigned_officer_id = ")
+            .push_bind(officer)
+            .push(" ");
     }
     if let Some(d) = date_from {
-        builder.push(" AND t.scheduled_visit_date >= ").push_bind(d).push(" ");
+        builder
+            .push(" AND t.scheduled_visit_date >= ")
+            .push_bind(d)
+            .push(" ");
     }
     if let Some(d) = date_to {
-        builder.push(" AND t.scheduled_visit_date <= ").push_bind(d).push(" ");
+        builder
+            .push(" AND t.scheduled_visit_date <= ")
+            .push_bind(d)
+            .push(" ");
     }
     if let Some(search) = &q.search {
         let term = format!("%{}%", search.trim().to_lowercase());
@@ -591,12 +682,18 @@ pub async fn list_tickets(
         .push_bind(limit)
         .push(" OFFSET ")
         .push_bind(offset);
-    let rows = builder.build().fetch_all(&state.pool).await.map_err(ApiError::from)?;
+    let rows = builder
+        .build()
+        .fetch_all(&state.pool)
+        .await
+        .map_err(ApiError::from)?;
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
         items.push(serde_json::to_value(ticket_from_row(row)?).map_err(ApiError::from)?);
     }
-    Ok(Json(json!({ "tickets": items, "limit": limit, "offset": offset })))
+    Ok(Json(
+        json!({ "tickets": items, "limit": limit, "offset": offset }),
+    ))
 }
 
 // ---------------------------------------------------------------- detail
@@ -724,13 +821,21 @@ pub async fn assign_ticket(
     assert_open(&pre)?;
     match user_role(&state.pool, req.assigned_officer_id).await? {
         Some(r) if r.is_officer() => {}
-        Some(_) => return Err(ApiError::bad_request("assigned employee must hold a Risk Officer role")),
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "assigned employee must hold a Risk Officer role",
+            ))
+        }
         None => return Err(ApiError::not_found("assigned officer not found")),
     }
     if let Some(manager) = req.responsible_manager_id {
         match user_role(&state.pool, manager).await? {
             Some(r) if r.is_management() => {}
-            Some(_) => return Err(ApiError::bad_request("responsible manager must hold a management role")),
+            Some(_) => {
+                return Err(ApiError::bad_request(
+                    "responsible manager must hold a management role",
+                ))
+            }
             None => return Err(ApiError::not_found("responsible manager not found")),
         }
     }
@@ -762,11 +867,21 @@ pub async fn assign_ticket(
     }))
     .await
     .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_assigned", "ticket", &ticket_id.to_string(), &json!({ "officer_id": req.assigned_officer_id }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_assigned",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({ "officer_id": req.assigned_officer_id }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 #[derive(Deserialize)]
@@ -789,7 +904,11 @@ pub async fn reschedule_ticket(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_management_scope(&state.pool, &user, &ticket).await?;
-    assert_status(&ticket, &["new", "scheduled", "awaiting_reschedule"], "reschedule")?;
+    assert_status(
+        &ticket,
+        &["new", "scheduled", "awaiting_reschedule"],
+        "reschedule",
+    )?;
 
     sqlx::query("INSERT INTO ticket_schedules (ticket_id, scheduled_date, reason, set_by) VALUES ($1, $2, $3, $4)")
         .bind(ticket_id)
@@ -813,19 +932,35 @@ pub async fn reschedule_ticket(
     .await
     .map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "rescheduled", &json!({
-        "previous_date": ticket.scheduled_visit_date.map(|d| d.to_string()),
-        "new_date": date.to_string(),
-        "reason": reason,
-        "previous_availability": ticket.availability_status,
-    }))
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "rescheduled",
+        &json!({
+            "previous_date": ticket.scheduled_visit_date.map(|d| d.to_string()),
+            "new_date": date.to_string(),
+            "reason": reason,
+            "previous_availability": ticket.availability_status,
+        }),
+    )
     .await
     .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_rescheduled", "ticket", &ticket_id.to_string(), &json!({ "date": date.to_string() }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_rescheduled",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({ "date": date.to_string() }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 // ---------------------------------------------------------------- officer actions
@@ -843,7 +978,9 @@ pub async fn record_admin_approval(
     Json(req): Json<AdminApprovalRequest>,
 ) -> ApiResult<Json<Value>> {
     if !matches!(req.status.as_str(), "approved" | "rejected") {
-        return Err(ApiError::bad_request("status must be 'approved' or 'rejected'"));
+        return Err(ApiError::bad_request(
+            "status must be 'approved' or 'rejected'",
+        ));
     }
     let note = opt_text(req.note.clone(), "note", 1000)?;
     let ticket_id = resolve_ticket_id(&state.pool, &param).await?;
@@ -852,7 +989,11 @@ pub async fn record_admin_approval(
     assert_assigned_officer(&user, &ticket)?;
     assert_open(&ticket)?;
     // If availability was already confirmed available, approval completes scheduling.
-    let new_status = if req.status == "approved" && ticket.availability_status == "available" && ticket.scheduled_visit_date.is_some() && ticket.status == "new" {
+    let new_status = if req.status == "approved"
+        && ticket.availability_status == "available"
+        && ticket.scheduled_visit_date.is_some()
+        && ticket.status == "new"
+    {
         "scheduled"
     } else {
         ticket.status.as_str()
@@ -870,14 +1011,30 @@ pub async fn record_admin_approval(
     .await
     .map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "admin_approval_recorded", &json!({ "status": req.status, "note": note }))
-        .await
-        .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_admin_approval", "ticket", &ticket_id.to_string(), &json!({ "status": req.status }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "admin_approval_recorded",
+        &json!({ "status": req.status, "note": note }),
+    )
+    .await
+    .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_admin_approval",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({ "status": req.status }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 #[derive(Deserialize)]
@@ -894,19 +1051,31 @@ pub async fn record_availability(
     Json(req): Json<AvailabilityRequest>,
 ) -> ApiResult<Json<Value>> {
     if !matches!(req.status.as_str(), "available" | "unavailable") {
-        return Err(ApiError::bad_request("status must be 'available' or 'unavailable'"));
+        return Err(ApiError::bad_request(
+            "status must be 'available' or 'unavailable'",
+        ));
     }
     let note = opt_text(req.note.clone(), "note", 1000)?;
     let ticket_id = resolve_ticket_id(&state.pool, &param).await?;
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_assigned_officer(&user, &ticket)?;
-    assert_status(&ticket, &["new", "scheduled", "awaiting_reschedule"], "record availability")?;
+    assert_status(
+        &ticket,
+        &["new", "scheduled", "awaiting_reschedule"],
+        "record availability",
+    )?;
     if ticket.admin_approval_status != "approved" {
-        return Err(ApiError::conflict("record the administrative approval outcome first"));
+        return Err(ApiError::conflict(
+            "record the administrative approval outcome first",
+        ));
     }
     let new_status = if req.status == "available" {
-        if ticket.scheduled_visit_date.is_some() { "scheduled" } else { "new" }
+        if ticket.scheduled_visit_date.is_some() {
+            "scheduled"
+        } else {
+            "new"
+        }
     } else {
         "awaiting_reschedule"
     };
@@ -928,11 +1097,21 @@ pub async fn record_availability(
     }))
     .await
     .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_availability", "ticket", &ticket_id.to_string(), &json!({ "status": req.status }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_availability",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({ "status": req.status }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -957,15 +1136,31 @@ async fn officer_transition(
         .execute(&mut *tx)
         .await
         .map_err(ApiError::from)?;
-    audit::ticket_activity(&mut tx, ticket_id, user.id, activity, &json!({ "from_status": ticket.status }))
-        .await
-        .map_err(ApiError::from)?;
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        activity,
+        &json!({ "from_status": ticket.status }),
+    )
+    .await
+    .map_err(ApiError::from)?;
     let ip = client_ip(headers, state.config.trust_proxy_headers);
-    audit::record_conn(&mut tx, Some(user.id), audit_action, "ticket", &ticket_id.to_string(), &json!({}), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        audit_action,
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({}),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 pub async fn start_movement(
@@ -975,10 +1170,15 @@ pub async fn start_movement(
     Path(param): Path<String>,
 ) -> ApiResult<Json<Value>> {
     officer_transition(
-        &state, &headers, &user, &param,
-        &["scheduled"], "start movement",
+        &state,
+        &headers,
+        &user,
+        &param,
+        &["scheduled"],
+        "start movement",
         "UPDATE tickets SET status = 'en_route', movement_started_at = now() WHERE id = $1",
-        "movement_started", "ticket_movement_started",
+        "movement_started",
+        "ticket_movement_started",
     )
     .await
 }
@@ -1046,14 +1246,30 @@ pub async fn add_note(
             .map_err(ApiError::from)?;
     }
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "note_added", &json!({ "note": note }))
-        .await
-        .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_note", "ticket", &ticket_id.to_string(), &json!({}), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "note_added",
+        &json!({ "note": note }),
+    )
+    .await
+    .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_note",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({}),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 // ---------------------------------------------------------------- review
@@ -1084,14 +1300,30 @@ pub async fn request_correction(
     .await
     .map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "correction_requested", &json!({ "comment": comment }))
-        .await
-        .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_correction_requested", "ticket", &ticket_id.to_string(), &json!({}), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "correction_requested",
+        &json!({ "comment": comment }),
+    )
+    .await
+    .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_correction_requested",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({}),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 #[derive(Deserialize)]
@@ -1118,7 +1350,15 @@ pub async fn final_decision(
     let mut tx = state.pool.begin().await.map_err(ApiError::from)?;
     let ticket = fetch_ticket_for_update(&mut tx, ticket_id).await?;
     assert_management_scope(&state.pool, &user, &ticket).await?;
-    assert_status(&ticket, &["report_submitted", "correction_requested", "visit_completed"], "record final decision")?;
+    assert_status(
+        &ticket,
+        &[
+            "report_submitted",
+            "correction_requested",
+            "visit_completed",
+        ],
+        "record final decision",
+    )?;
     sqlx::query(
         "UPDATE tickets SET status = 'closed', final_evaluation_amount = CAST($1 AS numeric), \
          final_decision = $2, review_comment = CASE WHEN $3 = '' THEN review_comment ELSE $3 END, \
@@ -1133,16 +1373,32 @@ pub async fn final_decision(
     .await
     .map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "final_decision_recorded", &json!({
-        "final_evaluation_amount": amount, "final_decision": decision,
-    }))
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "final_decision_recorded",
+        &json!({
+            "final_evaluation_amount": amount, "final_decision": decision,
+        }),
+    )
     .await
     .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_final_decision", "ticket", &ticket_id.to_string(), &json!({ "decision": decision }), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_final_decision",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({ "decision": decision }),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 #[derive(Deserialize)]
@@ -1169,14 +1425,30 @@ pub async fn cancel_ticket(
         .await
         .map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    audit::ticket_activity(&mut tx, ticket_id, user.id, "ticket_cancelled", &json!({ "reason": reason, "from_status": ticket.status }))
-        .await
-        .map_err(ApiError::from)?;
-    audit::record_conn(&mut tx, Some(user.id), "ticket_cancelled", "ticket", &ticket_id.to_string(), &json!({}), &ip)
-        .await
-        .map_err(ApiError::from)?;
+    audit::ticket_activity(
+        &mut tx,
+        ticket_id,
+        user.id,
+        "ticket_cancelled",
+        &json!({ "reason": reason, "from_status": ticket.status }),
+    )
+    .await
+    .map_err(ApiError::from)?;
+    audit::record_conn(
+        &mut tx,
+        Some(user.id),
+        "ticket_cancelled",
+        "ticket",
+        &ticket_id.to_string(),
+        &json!({}),
+        &ip,
+    )
+    .await
+    .map_err(ApiError::from)?;
     tx.commit().await.map_err(ApiError::from)?;
-    Ok(Json(ticket_json(&fetch_ticket(&state.pool, ticket_id).await?)?))
+    Ok(Json(ticket_json(
+        &fetch_ticket(&state.pool, ticket_id).await?,
+    )?))
 }
 
 #[cfg(test)]
@@ -1185,9 +1457,18 @@ mod tests {
 
     #[test]
     fn money_normalization() {
-        assert_eq!(money_to_normalized(&json!("150,000")).expect("ok"), Some("150000".into()));
-        assert_eq!(money_to_normalized(&json!("150000.5")).expect("ok"), Some("150000.50".into()));
-        assert_eq!(money_to_normalized(&json!(42000)).expect("ok"), Some("42000".into()));
+        assert_eq!(
+            money_to_normalized(&json!("150,000")).expect("ok"),
+            Some("150000".into())
+        );
+        assert_eq!(
+            money_to_normalized(&json!("150000.5")).expect("ok"),
+            Some("150000.50".into())
+        );
+        assert_eq!(
+            money_to_normalized(&json!(42000)).expect("ok"),
+            Some("42000".into())
+        );
         assert_eq!(money_to_normalized(&Value::Null).expect("ok"), None);
         assert_eq!(money_to_normalized(&json!("")).expect("ok"), None);
         assert!(money_to_normalized(&json!("12.345")).is_err());

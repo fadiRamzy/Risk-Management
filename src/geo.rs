@@ -40,7 +40,9 @@ pub fn require_management(user: &AuthUser) -> ApiResult<()> {
     if user.is_management() {
         Ok(())
     } else {
-        Err(ApiError::forbidden("this action requires a management role"))
+        Err(ApiError::forbidden(
+            "this action requires a management role",
+        ))
     }
 }
 
@@ -48,7 +50,9 @@ pub fn require_department_manager(user: &AuthUser) -> ApiResult<()> {
     if user.role.can_administer_users() {
         Ok(())
     } else {
-        Err(ApiError::forbidden("this action requires the Risk Department Manager role"))
+        Err(ApiError::forbidden(
+            "this action requires the Risk Department Manager role",
+        ))
     }
 }
 
@@ -112,7 +116,16 @@ pub async fn create_governorate(
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(&state.pool, Some(user.id), "governorate_created", "governorate", &id.to_string(), json!({ "code": code }), &ip).await;
+    let _ = audit::record(
+        &state.pool,
+        Some(user.id),
+        "governorate_created",
+        "governorate",
+        &id.to_string(),
+        json!({ "code": code }),
+        &ip,
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "id": id, "name_ar": name_ar, "name_en": name_en, "code": code })),
@@ -178,13 +191,12 @@ pub async fn create_region(
     let name_ar = req_text(&req.name_ar, "name_ar", 120)?;
     let name_en = opt_text(req.name_en, "name_en", 120)?;
     // Friendly existence check (FK would also catch it).
-    let exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM governorates WHERE id = $1)",
-    )
-    .bind(req.governorate_id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(ApiError::from)?;
+    let exists =
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM governorates WHERE id = $1)")
+            .bind(req.governorate_id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(ApiError::from)?;
     if !exists {
         return Err(ApiError::not_found("governorate not found"));
     }
@@ -199,7 +211,16 @@ pub async fn create_region(
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(&state.pool, Some(user.id), "region_created", "region", &id.to_string(), json!({ "governorate_id": req.governorate_id }), &ip).await;
+    let _ = audit::record(
+        &state.pool,
+        Some(user.id),
+        "region_created",
+        "region",
+        &id.to_string(),
+        json!({ "governorate_id": req.governorate_id }),
+        &ip,
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -236,13 +257,23 @@ pub async fn list_branches(
         builder.push(" AND b.is_active = TRUE");
     }
     if let Some(gov) = q.governorate_id {
-        builder.push(" AND b.governorate_id = ").push_bind(gov).push(" ");
+        builder
+            .push(" AND b.governorate_id = ")
+            .push_bind(gov)
+            .push(" ");
     }
     if let Some(region) = q.region_id {
-        builder.push(" AND b.region_id = ").push_bind(region).push(" ");
+        builder
+            .push(" AND b.region_id = ")
+            .push_bind(region)
+            .push(" ");
     }
     builder.push(" ORDER BY g.name_ar, b.name_ar");
-    let rows = builder.build().fetch_all(&state.pool).await.map_err(ApiError::from)?;
+    let rows = builder
+        .build()
+        .fetch_all(&state.pool)
+        .await
+        .map_err(ApiError::from)?;
     let items: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -284,26 +315,28 @@ pub async fn create_branch(
         Some(c) if !c.trim().is_empty() => Some(req_text(c, "code", 32)?),
         _ => None,
     };
-    let gov_exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM governorates WHERE id = $1)",
-    )
-    .bind(req.governorate_id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(ApiError::from)?;
+    let gov_exists =
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM governorates WHERE id = $1)")
+            .bind(req.governorate_id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(ApiError::from)?;
     if !gov_exists {
         return Err(ApiError::not_found("governorate not found"));
     }
     if let Some(region_id) = req.region_id {
-        let region_gov: Option<Uuid> = sqlx::query_scalar("SELECT governorate_id FROM regions WHERE id = $1")
-            .bind(region_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(ApiError::from)?;
+        let region_gov: Option<Uuid> =
+            sqlx::query_scalar("SELECT governorate_id FROM regions WHERE id = $1")
+                .bind(region_id)
+                .fetch_optional(&state.pool)
+                .await
+                .map_err(ApiError::from)?;
         match region_gov {
             None => return Err(ApiError::not_found("region not found")),
             Some(g) if g != req.governorate_id => {
-                return Err(ApiError::bad_request("region does not belong to the selected governorate"));
+                return Err(ApiError::bad_request(
+                    "region does not belong to the selected governorate",
+                ));
             }
             _ => {}
         }
@@ -322,7 +355,16 @@ pub async fn create_branch(
     .map_err(ApiError::from)?;
     let id: Uuid = row.try_get("id").map_err(ApiError::from)?;
     let ip = client_ip(&headers, state.config.trust_proxy_headers);
-    let _ = audit::record(&state.pool, Some(user.id), "branch_created", "branch", &id.to_string(), json!({ "governorate_id": req.governorate_id }), &ip).await;
+    let _ = audit::record(
+        &state.pool,
+        Some(user.id),
+        "branch_created",
+        "branch",
+        &id.to_string(),
+        json!({ "governorate_id": req.governorate_id }),
+        &ip,
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(json!({

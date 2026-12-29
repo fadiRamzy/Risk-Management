@@ -101,33 +101,105 @@ mod tests {
     #[test]
     fn governorate_wildcard_matches_all_branches_in_governorate() {
         let (gov_a, _, _, branch_a, branch_b) = ids();
-        let scope = GeoScope { governorate_id: gov_a, region_id: None, branch_id: None };
-        assert!(scope_matches(&scope, &TicketGeo { governorate_id: gov_a, region_id: None, branch_id: branch_a }));
-        assert!(scope_matches(&scope, &TicketGeo { governorate_id: gov_a, region_id: Some(Uuid::from_u128(9)), branch_id: branch_b }));
+        let scope = GeoScope {
+            governorate_id: gov_a,
+            region_id: None,
+            branch_id: None,
+        };
+        assert!(scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_a,
+                region_id: None,
+                branch_id: branch_a
+            }
+        ));
+        assert!(scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_a,
+                region_id: Some(Uuid::from_u128(9)),
+                branch_id: branch_b
+            }
+        ));
     }
 
     #[test]
     fn branch_scope_matches_only_that_branch() {
         let (gov_a, gov_b, _, branch_a, branch_b) = ids();
-        let scope = GeoScope { governorate_id: gov_a, region_id: None, branch_id: Some(branch_a) };
-        assert!(scope_matches(&scope, &TicketGeo { governorate_id: gov_a, region_id: None, branch_id: branch_a }));
-        assert!(!scope_matches(&scope, &TicketGeo { governorate_id: gov_a, region_id: None, branch_id: branch_b }));
-        assert!(!scope_matches(&scope, &TicketGeo { governorate_id: gov_b, region_id: None, branch_id: branch_a }));
+        let scope = GeoScope {
+            governorate_id: gov_a,
+            region_id: None,
+            branch_id: Some(branch_a),
+        };
+        assert!(scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_a,
+                region_id: None,
+                branch_id: branch_a
+            }
+        ));
+        assert!(!scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_a,
+                region_id: None,
+                branch_id: branch_b
+            }
+        ));
+        assert!(!scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_b,
+                region_id: None,
+                branch_id: branch_a
+            }
+        ));
     }
 
     #[test]
     fn region_scope_rejects_other_region_and_regionless_ticket() {
         let (gov_a, _, region_a, branch_a, _) = ids();
-        let scope = GeoScope { governorate_id: gov_a, region_id: Some(region_a), branch_id: None };
-        assert!(scope_matches(&scope, &TicketGeo { governorate_id: gov_a, region_id: Some(region_a), branch_id: branch_a }));
-        assert!(!scope_matches(&scope, &TicketGeo { governorate_id: gov_a, region_id: Some(Uuid::from_u128(8)), branch_id: branch_a }));
-        assert!(!scope_matches(&scope, &TicketGeo { governorate_id: gov_a, region_id: None, branch_id: branch_a }));
+        let scope = GeoScope {
+            governorate_id: gov_a,
+            region_id: Some(region_a),
+            branch_id: None,
+        };
+        assert!(scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_a,
+                region_id: Some(region_a),
+                branch_id: branch_a
+            }
+        ));
+        assert!(!scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_a,
+                region_id: Some(Uuid::from_u128(8)),
+                branch_id: branch_a
+            }
+        ));
+        assert!(!scope_matches(
+            &scope,
+            &TicketGeo {
+                governorate_id: gov_a,
+                region_id: None,
+                branch_id: branch_a
+            }
+        ));
     }
 
     #[test]
     fn national_management_sees_everything() {
         let (gov_a, _, _, branch_a, _) = ids();
-        let ticket = TicketGeo { governorate_id: gov_a, region_id: None, branch_id: branch_a };
+        let ticket = TicketGeo {
+            governorate_id: gov_a,
+            region_id: None,
+            branch_id: branch_a,
+        };
         assert!(management_can_view(true, &[], &ticket));
         assert!(!management_can_view(false, &[], &ticket));
     }

@@ -34,16 +34,26 @@ impl AppState {
     /// Returns false when this ip+email pair is temporarily blocked.
     pub fn login_allowed(&self, ip: &str, email: &str) -> bool {
         let key = format!("{ip}|{}", email.to_lowercase());
-        let guard = self.login_attempts.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = self
+            .login_attempts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         match guard.get(&key) {
-            Some((count, since)) if *count >= LOGIN_MAX_FAILURES && since.elapsed() < LOGIN_WINDOW => false,
+            Some((count, since))
+                if *count >= LOGIN_MAX_FAILURES && since.elapsed() < LOGIN_WINDOW =>
+            {
+                false
+            }
             _ => true,
         }
     }
 
     pub fn login_failed(&self, ip: &str, email: &str) {
         let key = format!("{ip}|{}", email.to_lowercase());
-        let mut guard = self.login_attempts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .login_attempts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(key).or_insert((0, Instant::now()));
         if entry.1.elapsed() >= LOGIN_WINDOW {
             *entry = (0, Instant::now());
@@ -53,7 +63,10 @@ impl AppState {
 
     pub fn login_succeeded(&self, ip: &str, email: &str) {
         let key = format!("{ip}|{}", email.to_lowercase());
-        self.login_attempts.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        self.login_attempts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key);
     }
 }
 

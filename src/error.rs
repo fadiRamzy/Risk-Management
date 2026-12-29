@@ -86,9 +86,13 @@ impl From<sqlx::Error> for ApiError {
         match &err {
             sqlx::Error::RowNotFound => ApiError::NotFound("record not found".into()),
             sqlx::Error::Database(db) => match db.code().as_deref() {
-                Some("23505") => ApiError::Conflict("a record with the same unique value already exists".into()),
+                Some("23505") => {
+                    ApiError::Conflict("a record with the same unique value already exists".into())
+                }
                 Some("23503") => ApiError::BadRequest("referenced record does not exist".into()),
-                Some("23514") => ApiError::BadRequest("value violates a database constraint".into()),
+                Some("23514") => {
+                    ApiError::BadRequest("value violates a database constraint".into())
+                }
                 _ => {
                     tracing::error!(error = %err, "database error");
                     ApiError::Internal("database error".into())

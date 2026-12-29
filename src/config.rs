@@ -19,8 +19,8 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn from_env() -> Self {
-        let database_url = std::env::var("DATABASE_URL")
-            .expect("DATABASE_URL is required (see .env.example)");
+        let database_url =
+            std::env::var("DATABASE_URL").expect("DATABASE_URL is required (see .env.example)");
         let jwt_secret = std::env::var("JWT_SECRET")
             .expect("JWT_SECRET is required (generate: openssl rand -hex 64)");
         assert!(
@@ -30,8 +30,7 @@ impl AppConfig {
         Self {
             database_url,
             jwt_secret,
-            bind_addr: std::env::var("BIND_ADDR")
-                .unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
+            bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
             frontend_dir: std::env::var("FRONTEND_DIR")
                 .unwrap_or_else(|_| "./frontend".to_string()),
             cookie_secure: std::env::var("COOKIE_SECURE")
@@ -41,7 +40,9 @@ impl AppConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(12),
-            cors_origin: std::env::var("CORS_ORIGIN").ok().filter(|v| !v.trim().is_empty()),
+            cors_origin: std::env::var("CORS_ORIGIN")
+                .ok()
+                .filter(|v| !v.trim().is_empty()),
             trust_proxy_headers: std::env::var("TRUST_PROXY_HEADERS")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
