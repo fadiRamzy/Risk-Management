@@ -96,6 +96,26 @@ fn boot_migrations_skipped(value: Option<&str>) -> bool {
     matches!(value, Some("1") | Some("true"))
 }
 
+/// Apply pending migrations, or (when RM_SKIP_BOOT_MIGRATIONS is set) verify
+/// read-only that the migrator step has applied them. Shared by serve() and
+/// create-user so both work under the restricted runtime role.
+async fn apply_migrations_or_verify(pool: &sqlx::PgPool) {
+    if boot_migrations_skipped(
+        std::env::var("RM_SKIP_BOOT_MIGRATIONS").ok().as_deref(),
+    ) {
+        verify_migrations_applied(pool).await;
+        tracing::info!(
+            "boot migrations skipped (RM_SKIP_BOOT_MIGRATIONS); applied state verified"
+        );
+    } else {
+        sqlx::migrate!("./migrations")
+            .run(pool)
+            .await
+            .expect("database migration failed");
+        tracing::info!("migrations applied");
+    }
+}
+
 /// Read-only applied-migration check used when boot migrations are skipped:
 /// fails fast with guidance when migrations are pending, instead of letting
 /// the app start against a stale schema.
@@ -123,16 +143,7 @@ async fn serve() {
         tracing::warn!("COOKIE_SECURE=false: session cookies will be sent over plain HTTP. Set COOKIE_SECURE=true behind HTTPS in production.");
     }
     let pool = connect_pool(&config.database_url).await;
-    if boot_migrations_skipped(std::env::var("RM_SKIP_BOOT_MIGRATIONS").ok().as_deref()) {
-        verify_migrations_applied(&pool).await;
-        tracing::info!("boot migrations skipped (RM_SKIP_BOOT_MIGRATIONS); applied state verified");
-    } else {
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .expect("database migration failed");
-        tracing::info!("migrations applied");
-    }
+    apply_migrations_or_verify(&pool).await;
 
     let bind_addr = config.bind_addr.clone();
     let state = AppState::new(pool, config);
@@ -209,10 +220,7 @@ async fn create_user_cli(args: &[String]) {
 
     let config = AppConfig::from_env();
     let pool = connect_pool(&config.database_url).await;
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("database migration failed");
+    apply_migrations_or_verify(&pool).await;
 
     let hash = hash_password(password).expect("password hashing failed");
     let mut tx = pool.begin().await.expect("begin transaction");
