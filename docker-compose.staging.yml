@@ -63,6 +63,11 @@ services:
     environment:
       # Restricted runtime role — no ownership, no DDL, no DELETE.
       DATABASE_URL: postgres://risk_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD (runtime role) must be set}@db:5432/risk_management
+      # Schema changes are owned by the `migrate` step; the runtime role must
+      # never run boot migrations (sqlx would need schema-CREATE privilege).
+      # Boot instead verifies applied state read-only and fails fast if the
+      # migrator step was skipped.
+      RM_SKIP_BOOT_MIGRATIONS: "true"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (openssl rand -hex 64)}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       # Set true only when the tls (Caddy) profile fronts the app and Caddy

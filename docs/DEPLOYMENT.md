@@ -73,7 +73,10 @@ Deploy procedure with split roles: apply migrations with the migrator
 credentials via the dedicated subcommand (`risk-management migrate`, which
 needs only `DATABASE_URL`) so sqlx records them in `_sqlx_migrations`, run
 the hardening revokes below (history UPDATE; `_sqlx_migrations` writes),
-then start normally with the app role. The staging compose stack
+then start the app normally with the app role and
+`RM_SKIP_BOOT_MIGRATIONS=true` (boot then verifies applied state read-only
+and fails fast if a migration is pending, instead of needing schema-CREATE
+privilege for sqlx's `_sqlx_migrations` housekeeping). The staging compose stack
 (`docker-compose.staging.yml`, `staging/db-init/`, `staging/db-hardening.sql`)
 implements exactly this flow and is exercised end-to-end by CI.
 
@@ -174,7 +177,9 @@ and keep the logical dumps as the portable baseline.
 
 ## 7. Upgrades and rollback
 
-- Migrations run automatically at boot and are **forward-only**. Before every
+- Migrations run automatically at boot (or, with split roles +
+  `RM_SKIP_BOOT_MIGRATIONS=true`, via the migrator step — see §4) and are
+  **forward-only**. Before every
   deploy: take a fresh backup (§5) — that backup is your rollback handle.
 - Rollback = deploy the previous binary **and** restore the pre-deploy backup
   if the new binary applied new migrations. Restoring a dump taken *after*

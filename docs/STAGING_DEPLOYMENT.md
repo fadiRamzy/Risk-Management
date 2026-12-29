@@ -88,7 +88,9 @@ docker compose -f docker-compose.staging.yml exec -T -e PGPASSWORD db \
   psql -h 127.0.0.1 -U risk_migrator -d risk_management \
   -v ON_ERROR_STOP=1 -f /opt/db-hardening.sql
 
-# 6. Start the app (connects as restricted risk_app; serves on 127.0.0.1:8080)
+# 6. Start the app (connects as restricted risk_app; serves on 127.0.0.1:8080).
+#    RM_SKIP_BOOT_MIGRATIONS=true in compose: boot verifies applied migrations
+#    read-only and fails fast with guidance if step 5 was skipped.
 docker compose -f docker-compose.staging.yml --env-file .env.staging up -d app
 docker compose -f docker-compose.staging.yml ps
 
@@ -189,9 +191,9 @@ Weekly: run `./scripts/restore-check.sh` with the same `PG*` env and confirm
 - **Update:** `git pull` on `main` → take a fresh dump (§5) → rebuild →
   apply migrations **as the migrator**
   (`docker compose ... --profile migrate run --rm migrate`) → re-run
-  `/opt/db-hardening.sql` → `up -d app`. The app also checks for pending
-  migrations at boot, but as the restricted role it cannot apply them —
-  that fail-fast is intentional.
+  `/opt/db-hardening.sql` → `up -d app`. The app boots with
+  `RM_SKIP_BOOT_MIGRATIONS=true` (compose): it verifies applied state
+  read-only and fails fast with guidance if the migrator step was skipped.
 - **Rollback:** check out the previous commit/tag, rebuild, start; if the new
   version applied migrations, restore the pre-deploy dump first
   (`docs/DEPLOYMENT.md` §7). The app drains connections gracefully on
