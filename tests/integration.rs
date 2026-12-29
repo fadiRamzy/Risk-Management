@@ -470,7 +470,8 @@ async fn lifecycle_full_workflow() {
     expect_status(&r, 409, "closed ticket rejects officer actions");
 
     // Activity log is chronological and complete.
-    let actions: Vec<&str> = d.json()["activities"]
+    let detail_v = d.json();
+    let actions: Vec<&str> = detail_v["activities"]
         .as_array()
         .expect("activities")
         .iter()
@@ -904,7 +905,8 @@ async fn user_admin_permissions_and_redaction() {
 
     let r = http(srv.addr, "GET", "/api/users", Some(&dept), None).await;
     expect_status(&r, 200, "dept lists users");
-    let entry = r.json()["users"]
+    let dept_body = r.json();
+    let entry = dept_body["users"]
         .as_array()
         .expect("users")
         .iter()
@@ -912,7 +914,8 @@ async fn user_admin_permissions_and_redaction() {
         .expect("created user listed");
     assert_eq!(entry["phone"], "01012345678", "dept manager sees phone");
     let r = http(srv.addr, "GET", "/api/users", Some(&tl), None).await;
-    let entry = r.json()["users"]
+    let tl_body = r.json();
+    let entry = tl_body["users"]
         .as_array()
         .expect("users")
         .iter()

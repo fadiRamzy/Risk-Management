@@ -81,7 +81,7 @@ def main() -> int:
                     file_, line_, col_ = m.group(1), m.group(2), m.group(3)
                     break
             kind = "cargo" if is_error else "test"
-            key = ln.split("  -->")[0][:90]
+            key = (ln.split("  -->")[0][:90], file_, line_)
             if key in seen:
                 continue
             seen.add(key)

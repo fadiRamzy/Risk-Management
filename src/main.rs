@@ -2,12 +2,11 @@
 //! - Default: run migrations and serve HTTP (API + static frontend).
 //! - `create-user` subcommand: bootstrap/admin account creation, e.g.
 //!   `cargo run -- create-user --email boss@cash-eg.org --name "Risk Dept Manager" \
-//!    --role risk_department_manager --scope-mode national`
+//!   --role risk_department_manager --scope-mode national`
 //!   (password via `--password` or the RISK_BOOTSTRAP_PASSWORD env var;
-//!    officer/manager scopes via repeatable `--governorate-id` / `--branch-id` flags.)
+//!   officer/manager scopes via repeatable `--governorate-id` / `--branch-id` flags.)
 
 use sqlx::Row;
-use std::collections::HashMap;
 
 use risk_management::{
     auth::{assert_password_policy, hash_password, validate_email},
