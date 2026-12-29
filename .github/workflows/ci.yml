@@ -372,8 +372,8 @@ jobs:
             fi
             sleep 3
           done
-          echo "::error::app did not become healthy"
-          docker compose -f docker-compose.staging.yml logs --tail=50 app || true
+          echo "::error::app did not become healthy; last app log lines follow"
+          docker compose -f docker-compose.staging.yml logs --tail=40 app 2>&1 | while IFS= read -r line; do echo "::error::APPLOG: $line"; done || true
           exit 1
       - name: Assert restricted role cannot modify history
         run: |
@@ -401,4 +401,4 @@ jobs:
           bash scripts/smoke-staging.sh
       - name: Teardown
         if: always()
-        run: docker compose -f docker-compose.staging.yml down -v
+        run: docker compose -f docker-compose.staging.yml --env-file .env.staging down -v
