@@ -205,6 +205,10 @@
     document.getElementById('mgmtPanel').classList.toggle('hidden', !perms.can_manage);
     if (isOfficerPanel) {
       document.getElementById('openReporting').href = '/reporting/?ticket=' + encodeURIComponent(t.public_code);
+      var canAct = !!perms.can_record_officer_actions;
+      ['adminApprovalForm', 'availabilityForm', 'noteForm', 'visitButtons'].forEach(function (id) {
+        document.getElementById(id).classList.toggle('hidden', !canAct);
+      });
       var approved = t.admin_approval_status === 'approved';
       document.getElementById('avHint').classList.toggle('hidden', approved);
       document.getElementById('avSubmit').disabled = !approved;

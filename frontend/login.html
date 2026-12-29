@@ -34,10 +34,16 @@
 </div>
 <script src="/assets/api.js"></script>
 <script>
+  // Only same-site absolute paths are accepted as post-login targets
+  // (a leading "//" would be a protocol-relative external redirect).
+  function safeNext() {
+    var next = new URLSearchParams(location.search).get('next');
+    return (next && next.charAt(0) === '/' && next.charAt(1) !== '/') ? next : '/index.html';
+  }
+
   // Already signed in? Go straight to the platform.
   RM.api('/api/auth/me').then(function () {
-    var next = new URLSearchParams(location.search).get('next');
-    location.href = (next && next.indexOf('/') === 0) ? next : '/index.html';
+    location.href = safeNext();
   }).catch(function () { /* show form */ });
 
   document.getElementById('loginForm').addEventListener('submit', function (ev) {
@@ -50,8 +56,7 @@
       email: document.getElementById('email').value.trim(),
       password: document.getElementById('password').value,
     }).then(function () {
-      var next = new URLSearchParams(location.search).get('next');
-      location.href = (next && next.indexOf('/') === 0) ? next : '/index.html';
+      location.href = safeNext();
     }).catch(function (e) {
       btn.disabled = false;
       errBox.innerHTML = '<div class="alert alert-error">' + RM.esc(e.message || 'تعذّر تسجيل الدخول') + '</div>';

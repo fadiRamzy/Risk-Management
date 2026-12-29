@@ -53,7 +53,7 @@
       <thead><tr><th>المنطقة</th><th>English</th><th>المحافظة</th></tr></thead>
       <tbody id="regionBody"></tbody>
     </table></div>
-    <div class="card-body" style="border-top:1px solid var(--border)">
+    <div class="card-body" id="regionFormWrap" style="border-top:1px solid var(--border)">
       <form id="regionForm" class="filters">
         <div class="form-group"><label class="flabel">المحافظة</label><select id="regionGov" required><option value="">اختر</option></select></div>
         <div class="form-group grow"><label class="flabel">اسم المنطقة</label><input type="text" id="regionAr" required></div>
@@ -75,7 +75,7 @@
       <thead><tr><th>الفرع</th><th>English</th><th>المحافظة</th><th>المنطقة</th><th>الكود</th><th>الحالة</th></tr></thead>
       <tbody id="branchBody"></tbody>
     </table></div>
-    <div class="card-body" style="border-top:1px solid var(--border)">
+    <div class="card-body" id="branchFormWrap" style="border-top:1px solid var(--border)">
       <form id="branchForm" class="filters">
         <div class="form-group"><label class="flabel">المحافظة *</label><select id="branchGov" required><option value="">اختر</option></select></div>
         <div class="form-group"><label class="flabel">المنطقة</label><select id="branchRegion"><option value="">بدون منطقة</option></select></div>
@@ -169,6 +169,10 @@
   RM.requireSession().then(function (me) {
     var isDept = me.role === 'risk_department_manager';
     if (isDept) document.getElementById('govCreateWrap').classList.remove('hidden');
+    if (!me.is_management) {
+      document.getElementById('regionFormWrap').classList.add('hidden');
+      document.getElementById('branchFormWrap').classList.add('hidden');
+    }
 
     RM.api('/api/governorates').then(function (r) {
       govs = r.governorates || [];
