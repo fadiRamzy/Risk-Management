@@ -2,9 +2,14 @@
 /target
 # Local env / secrets
 .env
+.env.staging
+.env.production
+staging/Caddyfile
+backups/
 # Node tooling (frontend is plain; any local installs stay out of git)
 node_modules/
 # OS noise
 .DS_Store
 Thumbs.db
 
+__pycache__/

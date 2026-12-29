@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Seed SYNTHETIC staging data via the public API (stdlib only).
+
+Creates one region + two branches under an existing (migration-seeded)
+governorate, one risk officer, one branch-scoped area manager, and two
+synthetic tickets assigned to the officer. Safe to re-run: entities are
+found by name/email and reused when present.
+
+Hard guard: refuses to run unless STAGING_SYNTHETIC=1 is set in the
+environment, so it cannot be pointed at a real deployment by accident.
+Never use with real customer/employee data.
+
+Required env:
+  STAGING_ADMIN_EMAIL, STAGING_ADMIN_PASSWORD   department manager (bootstrap)
+Optional env:
+  STAGING_BASE_URL        default http://127.0.0.1:8080
+  STAGING_OFFICER_EMAIL   default officer-staging@rm.local
+  STAGING_OFFICER_PASSWORD default staging-officer-123 (synthetic!)
+  STAGING_MANAGER_EMAIL   default areamgr-staging@rm.local
+  STAGING_MANAGER_PASSWORD default staging-manager-123 (synthetic!)
+"""
+
+import http.cookiejar
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+BASE = os.environ.get("STAGING_BASE_URL", "http://127.0.0.1:8080").rstrip("/")
+ADMIN_EMAIL = os.environ.get("STAGING_ADMIN_EMAIL", "")
+ADMIN_PASSWORD = os.environ.get("STAGING_ADMIN_PASSWORD", "")
+OFFICER_EMAIL = os.environ.get("STAGING_OFFICER_EMAIL", "officer-staging@rm.local")
+OFFICER_PASSWORD = os.environ.get("STAGING_OFFICER_PASSWORD", "staging-officer-123")
+MANAGER_EMAIL = os.environ.get("STAGING_MANAGER_EMAIL", "areamgr-staging@rm.local")
+MANAGER_PASSWORD = os.environ.get("STAGING_MANAGER_PASSWORD", "staging-manager-123")
+
+REGION_NAME = "منطقة تجريبية STAGING"
+BRANCH_A_NAME = "فرع تجريبي أ STAGING"
+BRANCH_B_NAME = "فرع تجريبي ب STAGING"
+
+
+def fail(message):
+    print(f"seed-staging: ERROR: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+class Client:
+    def __init__(self):
+        jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar)
+        )
+
+    def call(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            BASE + path,
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with self.opener.open(req, timeout=30) as resp:
+                return resp.status, json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode(errors="replace")
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = {"raw": raw}
+            return e.code, parsed
+
+
+def find_or_create(client, list_path, list_key, match, create_path, payload):
+    status, data = client.call("GET", list_path)
+    if status != 200:
+        fail(f"GET {list_path} -> {status}: {data}")
+    for item in data.get(list_key, []):
+        if match(item):
+            return item, False
+    status, data = client.call("POST", create_path, payload)
+    if status != 201:
+        fail(f"POST {create_path} -> {status}: {data}")
+    return data, True
+
+
+def main():
+    if os.environ.get("STAGING_SYNTHETIC") != "1":
+        fail("refusing to run: set STAGING_SYNTHETIC=1 to confirm synthetic staging data")
+    if not ADMIN_EMAIL or not ADMIN_PASSWORD:
+        fail("STAGING_ADMIN_EMAIL and STAGING_ADMIN_PASSWORD are required")
+
+    client = Client()
+    status, _ = client.call(
+        "POST", "/api/auth/login", {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+    if status != 200:
+        fail(f"admin login failed: HTTP {status} (check STAGING_ADMIN_* and that the app is up)")
+
+    status, data = client.call("GET", "/api/governorates")
+    governorates = data.get("governorates", [])
+    if status != 200 or not governorates:
+        fail(f"no governorates available (migration seed missing?): HTTP {status}")
+    gov = governorates[0]
+    print(f"governorate: {gov.get('name_ar')} ({gov['id']})")
+
+    region, made = find_or_create(
+        client, "/api/regions", "regions",
+        lambda r: r.get("governorate_id") == gov["id"] and r.get("name_ar") == REGION_NAME,
+        "/api/regions",
+        {"governorate_id": gov["id"], "name_ar": REGION_NAME, "name_en": "Staging Region"},
+    )
+    print(f"region {'created' if made else 'exists'}: {region['id']}")
+
+    branches = {}
+    for key, name in (("A", BRANCH_A_NAME), ("B", BRANCH_B_NAME)):
+        branch, made = find_or_create(
+            client, "/api/branches", "branches",
+            lambda b, n=name: b.get("governorate_id") == gov["id"] and b.get("name_ar") == n,
+            "/api/branches",
+            {"governorate_id": gov["id"], "region_id": region["id"],
+             "name_ar": name, "name_en": name, "code": None},
+        )
+        branches[key] = branch
+        print(f"branch {key} {'created' if made else 'exists'}: {branch['id']}")
+
+    def mk_user(email, password, role, scope_mode, scopes):
+        _, existing = client.call("GET", "/api/users")
+        for u in existing.get("users", []):
+            if u.get("email") == email:
+                return u, False
+        status, data = client.call("POST", "/api/users", {
+            "email": email, "full_name": email, "password": password,
+            "role": role, "scope_mode": scope_mode,
+            "phone": "01000000000", "employee_code": "", "scopes": scopes,
+        })
+        if status != 201:
+            fail(f"create user {email} -> HTTP {status}: {data}")
+        return data, True
+
+    officer, made = mk_user(OFFICER_EMAIL, OFFICER_PASSWORD, "risk_officer", "scoped", [])
+    print(f"officer {'created' if made else 'exists'}: {OFFICER_EMAIL}")
+    manager, made = mk_user(
+        MANAGER_EMAIL, MANAGER_PASSWORD, "risk_area_manager", "scoped",
+        [{"governorate_id": gov["id"], "region_id": region["id"], "branch_id": branches["A"]["id"]}],
+    )
+    print(f"area manager {'created' if made else 'exists'}: {MANAGER_EMAIL}")
+
+    for label, branch, customer in (
+        ("A", branches["A"], "عميل تجريبي أ STAGING"),
+        ("B", branches["B"], "عميل تجريبي ب STAGING"),
+    ):
+        status, data = client.call("POST", "/api/tickets", {
+            "governorate_id": gov["id"], "region_id": region["id"],
+            "branch_id": branch["id"], "customer_name": customer,
+            "customer_phone": "01011111111", "financing_type": "تمويل نشاط",
+            "application_amount": "150000", "assigned_officer_id": officer["id"],
+            "responsible_manager_id": None,
+            "scheduled_visit_date": "2027-01-10", "schedule_reason": "جدولة تجريبية STAGING",
+        })
+        if status != 201:
+            fail(f"create ticket {label} -> HTTP {status}: {data}")
+        print(f"ticket {label} created: {data.get('public_code')}")
+
+    print("seed-staging: OK (synthetic data only)")
+    print(f"login as officer: {OFFICER_EMAIL} / {OFFICER_PASSWORD}")
+    print(f"login as scoped manager: {MANAGER_EMAIL} / {MANAGER_PASSWORD}")
+
+
+if __name__ == "__main__":
+    main()

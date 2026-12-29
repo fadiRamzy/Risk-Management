@@ -1,0 +1,16 @@
+# Copy to staging/Caddyfile and start the "tls" compose profile.
+# {$STAGING_DOMAIN} is substituted from the environment by Caddy.
+# Automatic HTTPS (Let's Encrypt) requires the domain to resolve to this
+# host and ports 80/443 to be reachable from the internet.
+#
+# Free demo alternative without buying a domain:
+# set STAGING_DOMAIN to e.g. staging.<VPS-IP>.nip.io — it resolves to the
+# VPS and Caddy can still issue a certificate for it.
+
+{$STAGING_DOMAIN} {
+    encode gzip
+    reverse_proxy app:8080
+    log {
+        output stdout
+    }
+}

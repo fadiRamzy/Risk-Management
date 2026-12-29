@@ -1,0 +1,73 @@
+# STAGING deployment — synthetic test data only. Never point this at a
+# production database or use real customer/employee data.
+#
+# Usage (see docs/STAGING_DEPLOYMENT.md):
+#   cp .env.staging.example .env.staging   # then fill in generated secrets
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+# Optional HTTPS termination (needs a real DNS name in STAGING_DOMAIN):
+#   cp staging/Caddyfile.example staging/Caddyfile
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging --profile tls up -d
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: risk_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.staging}
+      POSTGRES_DB: risk_management
+    # Localhost-only: lets the host run scripts/backup.sh + restore-check.sh.
+    # Never publish this port beyond the host.
+    ports:
+      - "127.0.0.1:${STAGING_DB_PORT:-5433}:5432"
+    volumes:
+      - staging_risk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U risk_app -d risk_management"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://risk_app:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/risk_management
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (openssl rand -hex 64)}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # Set true only when the tls (Caddy) profile fronts the app and Caddy
+      # overwrites client-supplied X-Forwarded-For.
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      TOKEN_TTL_HOURS: ${TOKEN_TTL_HOURS:-12}
+      BIND_ADDR: 0.0.0.0:8080
+      FRONTEND_DIR: /app/frontend
+      RUST_LOG: ${RUST_LOG:-info}
+    # Localhost-only: public traffic should arrive via the tls profile (or an
+    # operator SSH tunnel for a quick look).
+    ports:
+      - "127.0.0.1:${STAGING_APP_PORT:-8080}:8080"
+
+  # Optional: automatic HTTPS via Caddy (Let's Encrypt). Requires
+  # STAGING_DOMAIN to resolve to this host and ports 80/443 reachable.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["tls"]
+    environment:
+      STAGING_DOMAIN: ${STAGING_DOMAIN:?STAGING_DOMAIN must be set for the tls profile}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./staging/Caddyfile:/etc/caddy/Caddyfile:ro
+      - staging_caddy_data:/data
+      - staging_caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  staging_risk_pgdata:
+  staging_caddy_data:
+  staging_caddy_config:
