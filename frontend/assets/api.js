@@ -84,7 +84,12 @@ window.RM = (function () {
         fillHeader(u);
         return u;
       }).catch(function (e) {
-        if (e.status === 401) {
+        if (e.code === 'password_change_required') {
+          if (location.pathname !== '/change-password.html') {
+            var next = encodeURIComponent(location.pathname + location.search);
+            location.href = '/change-password.html?next=' + next;
+          }
+        } else if (e.status === 401) {
           var next = encodeURIComponent(location.pathname + location.search);
           location.href = '/login.html?next=' + next;
         } else {
