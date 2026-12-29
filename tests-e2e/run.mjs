@@ -672,6 +672,30 @@ async function main() {
     await ctx.close();
   });
 
+  await screen('15-audit-log-ui', async () => {
+    const { ctx, page } = await loginPage(browser, 'dept@rm.local', DEPT_PW);
+    await page.goto(BASE + '/audit.html');
+    await page.waitForSelector('#auditBody tr');
+    await page.waitForFunction(() => document.getElementById('auditBody').innerText.includes('auth_login'));
+    await page.fill('#fAction', 'auth_login');
+    await page.click('#applyFilters');
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll('#auditBody tr')];
+      return rows.length >= 1 && rows.every((r) => r.innerText.includes('auth_login'));
+    });
+    const filtered = await page.evaluate(() => document.getElementById('auditBody').innerText);
+    assert(!filtered.includes('auth_logout'), 'audit action filter excludes other actions');
+    await shot(page, '15-audit-log');
+    await ctx.close();
+    // Officers get the role notice and no audit rows in the UI (server enforces 403 too).
+    const off = await loginPage(browser, 'officer-a@rm.local', PW);
+    await off.page.goto(BASE + '/audit.html');
+    await off.page.waitForSelector('#pageNotice .alert-error');
+    const offText = await bodyText(off.page);
+    assert(!offText.includes('auth_login'), 'officer UI shows no audit rows');
+    await off.ctx.close();
+  });
+
   await browser.close();
   console.log(failures === 0 ? 'E2E RESULT: ALL SCREENS PASSED' : `E2E RESULT: ${failures} SCREEN(S) FAILED`);
   process.exit(failures === 0 ? 0 : 1);

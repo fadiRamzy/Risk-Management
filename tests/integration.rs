@@ -1103,6 +1103,222 @@ async fn user_admin_permissions_and_redaction() {
 }
 
 #[tokio::test]
+async fn audit_log_read_access() {
+    let Some(srv) = start().await else {
+        eprintln!("SKIPPED audit_log_read_access: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (dept_id, dept_email) =
+        make_user(&srv.pool, "risk_department_manager", "national").await;
+    let (_sup_id, sup_email) = make_user(&srv.pool, "risk_supervisor", "national").await;
+    let (_tl_id, tl_email) = make_user(&srv.pool, "risk_team_leader", "national").await;
+    let (officer_id, officer_email) = make_user(&srv.pool, "risk_officer", "scoped").await;
+    let dept = login_cookie(srv.addr, &dept_email, PASSWORD).await;
+    let sup = login_cookie(srv.addr, &sup_email, PASSWORD).await;
+    let tl = login_cookie(srv.addr, &tl_email, PASSWORD).await;
+    let officer = login_cookie(srv.addr, &officer_email, PASSWORD).await;
+
+    // Only the Department Manager may read the audit trail (server-side).
+    for (name, cookie) in [("supervisor", &sup), ("team leader", &tl), ("officer", &officer)] {
+        let r = http(srv.addr, "GET", "/api/audit-logs", Some(cookie), None).await;
+        expect_status(&r, 403, &format!("{name} blocked from audit log"));
+    }
+    let r = http(srv.addr, "GET", "/api/audit-logs", None, None).await;
+    expect_status(&r, 401, "anonymous blocked from audit log");
+
+    // Department Manager reads rows; payloads never carry passwords/hashes.
+    let r = http(srv.addr, "GET", "/api/audit-logs?limit=5", Some(&dept), None).await;
+    expect_status(&r, 200, "dept manager lists audit logs");
+    let body = r.json();
+    let logs = body["logs"].as_array().expect("logs array");
+    assert!(!logs.is_empty(), "audit rows exist after logins");
+    for row in logs {
+        assert!(row["action"].is_string(), "action present: {row}");
+        assert!(row["created_at"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+    assert!(
+        !r.body.contains(PASSWORD) && !r.body.contains("password_hash"),
+        "audit payload must not contain credentials"
+    );
+
+    // Exact action filter.
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/audit-logs?action=auth_login&limit=10",
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "filter by action");
+    let logs = r.json()["logs"].as_array().expect("logs").clone();
+    assert!(!logs.is_empty(), "auth_login rows exist");
+    assert!(
+        logs.iter().all(|l| l["action"] == "auth_login"),
+        "action filter is exact: {logs:?}"
+    );
+
+    // Actor and entity filters.
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/audit-logs?user_id={dept_id}&limit=10"),
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "filter by actor");
+    let logs = r.json()["logs"].as_array().expect("logs").clone();
+    assert!(!logs.is_empty());
+    assert!(logs.iter().all(|l| l["user_id"] == dept_id.to_string()));
+
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/audit-logs?entity_type=user&entity_id={dept_id}"),
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "filter by entity");
+    let logs = r.json()["logs"].as_array().expect("logs").clone();
+    assert!(
+        !logs.is_empty() && logs.iter().all(|l| l["entity_id"] == dept_id.to_string()),
+        "entity filter: {logs:?}"
+    );
+
+    // Wide date window includes our rows; inverted window is rejected.
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/audit-logs?user_id={dept_id}&from=2000-01-01T00:00:00Z&to=2999-01-01T00:00:00Z"),
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "wide date window");
+    assert!(!r.json()["logs"].as_array().expect("logs").is_empty());
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/audit-logs?from=2027-01-02T00:00:00Z&to=2027-01-01T00:00:00Z",
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 400, "inverted date window rejected");
+
+    // Keyset pagination: disjoint pages, stable order, cursor required.
+    let p1 = http(srv.addr, "GET", "/api/audit-logs?limit=2", Some(&dept), None).await;
+    expect_status(&p1, 200, "page 1");
+    let cursor = p1.json()["next_cursor"]
+        .as_str()
+        .expect("next_cursor present when more rows exist")
+        .to_string();
+    let ids1: Vec<String> = p1.json()["logs"]
+        .as_array()
+        .expect("logs")
+        .iter()
+        .map(|l| l["id"].as_str().expect("id").to_string())
+        .collect();
+    let p2 = http(
+        srv.addr,
+        "GET",
+        &format!("/api/audit-logs?limit=2&cursor={cursor}"),
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&p2, 200, "page 2");
+    for row in p2.json()["logs"].as_array().expect("logs") {
+        assert!(
+            !ids1.iter().any(|id| Some(id.as_str()) == row["id"].as_str()),
+            "pages must not overlap"
+        );
+    }
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/audit-logs?cursor=garbage-cursor",
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 400, "invalid cursor rejected");
+    let r = http(srv.addr, "GET", "/api/audit-logs?limit=0", Some(&dept), None).await;
+    expect_status(&r, 400, "limit=0 rejected");
+
+    // A row whose details contain credential-shaped keys is redacted on read.
+    sqlx::query(
+        "INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address) \
+         VALUES ($1, 'probe_sanitize_test', 'user', $2, \
+         '{\"password\": \"should-not-leak\", \"auth_token\": \"nope\", \"note\": \"ok-marker\"}'::jsonb, 'unknown')",
+    )
+    .bind(dept_id)
+    .bind(dept_id.to_string())
+    .execute(&srv.pool)
+    .await
+    .expect("insert probe audit row");
+    let r = http(
+        srv.addr,
+        "GET",
+        "/api/audit-logs?action=probe_sanitize_test",
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "sanitized probe row readable");
+    assert!(r.body.contains("ok-marker"), "safe detail keys kept");
+    assert!(
+        !r.body.contains("should-not-leak") && !r.body.contains("auth_token"),
+        "credential-shaped detail keys redacted: {}",
+        r.body
+    );
+
+    // Failed current-password attempts are audited, without the attempt text.
+    let wrong_attempt = "wrong-current-xyz-789";
+    let r = http(
+        srv.addr,
+        "POST",
+        "/api/auth/change-password",
+        Some(&officer),
+        Some(&json!({"current_password": wrong_attempt, "new_password": "new-password-123"})),
+    )
+    .await;
+    expect_status(&r, 401, "change with wrong current rejected");
+    let r = http(
+        srv.addr,
+        "GET",
+        &format!("/api/audit-logs?action=auth_password_change_failed&user_id={officer_id}"),
+        Some(&dept),
+        None,
+    )
+    .await;
+    expect_status(&r, 200, "failed change-password audit readable");
+    let logs = r.json()["logs"].as_array().expect("logs").clone();
+    assert!(!logs.is_empty(), "failed change-password attempt audited");
+    assert!(
+        !r.body.contains(wrong_attempt),
+        "attempted password must never appear in audit output"
+    );
+
+    // Mandatory-password-change sessions stay blocked (endpoint not allowlisted).
+    let (flagged_id, flagged_email) =
+        make_user(&srv.pool, "risk_department_manager", "national").await;
+    sqlx::query("UPDATE users SET must_change_password = TRUE WHERE id = $1")
+        .bind(flagged_id)
+        .execute(&srv.pool)
+        .await
+        .expect("flag must-change");
+    let flagged = login_cookie(srv.addr, &flagged_email, PASSWORD).await;
+    let r = http(srv.addr, "GET", "/api/audit-logs", Some(&flagged), None).await;
+    expect_status(&r, 403, "must-change dept manager blocked from audit log");
+    assert_eq!(r.json()["error"]["code"], "password_change_required");
+
+    srv.task.abort();
+}
+
+#[tokio::test]
 async fn security_headers_present() {
     let Some(srv) = start().await else {
         eprintln!("SKIPPED security_headers_present: TEST_DATABASE_URL not set");

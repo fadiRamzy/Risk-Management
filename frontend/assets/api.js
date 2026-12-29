@@ -164,6 +164,7 @@ window.RM = (function () {
     var isDept = u.role === 'risk_department_manager';
     toggle('navNewTicket', isMgmt);
     toggle('navUsers', isDept);
+    toggle('navAudit', isDept);
     toggle('navGeo', isMgmt);
   }
 
