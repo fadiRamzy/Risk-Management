@@ -1,5 +1,8 @@
 //! Risk Management binary.
 //! - Default: run migrations and serve HTTP (API + static frontend).
+//! - `migrate` subcommand: apply pending migrations using DATABASE_URL and
+//!   exit. Run with migration-owner credentials (see docs/DEPLOYMENT.md §4)
+//!   so the long-running server can use a restricted runtime role.
 //! - `create-user` subcommand: bootstrap/admin account creation, e.g.
 //!   `cargo run -- create-user --email boss@cash-eg.org --name "Risk Dept Manager" \
 //!   --role risk_department_manager --scope-mode national`
@@ -26,6 +29,10 @@ async fn main() {
     let _ = dotenvy::dotenv();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(|a| a == "migrate").unwrap_or(false) {
+        run_migrations_cli().await;
+        return;
+    }
     if args.first().map(|a| a == "create-user").unwrap_or(false) {
         create_user_cli(&args[1..]).await;
         return;
@@ -52,6 +59,25 @@ async fn shutdown_signal() {
     tracing::info!("shutdown signal received");
 }
 
+/// `migrate` subcommand: apply pending migrations with DATABASE_URL and exit.
+/// Deliberately needs only DATABASE_URL (no JWT_SECRET) so it can run with
+/// migration-owner credentials in deployment pipelines.
+async fn run_migrations_cli() {
+    let database_url =
+        std::env::var("DATABASE_URL").expect("DATABASE_URL is required (see .env.example)");
+    assert!(
+        !database_url.trim().is_empty(),
+        "DATABASE_URL must not be empty"
+    );
+    let pool = connect_pool(&database_url).await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("database migration failed");
+    println!("migrations applied");
+    pool.close().await;
+}
+
 async fn connect_pool(database_url: &str) -> sqlx::PgPool {
     sqlx::postgres::PgPoolOptions::new()
         .max_connections(10)
@@ -60,17 +86,60 @@ async fn connect_pool(database_url: &str) -> sqlx::PgPool {
         .expect("failed to connect to PostgreSQL (check DATABASE_URL)")
 }
 
+/// Whether boot-time migrations are skipped (split-role deployments where a
+/// separate migrator step owns schema changes — see docs/DEPLOYMENT.md §4).
+/// sqlx's boot migrate issues `CREATE TABLE IF NOT EXISTS _sqlx_migrations`,
+/// which PostgreSQL rejects for a restricted runtime role (schema CREATE
+/// privilege) even when the table already exists — so the runtime role must
+/// never run it. Set RM_SKIP_BOOT_MIGRATIONS=true on the app service only.
+fn boot_migrations_skipped(value: Option<&str>) -> bool {
+    matches!(value, Some("1") | Some("true"))
+}
+
+/// Apply pending migrations, or (when RM_SKIP_BOOT_MIGRATIONS is set) verify
+/// read-only that the migrator step has applied them. Shared by serve() and
+/// create-user so both work under the restricted runtime role.
+async fn apply_migrations_or_verify(pool: &sqlx::PgPool) {
+    if boot_migrations_skipped(std::env::var("RM_SKIP_BOOT_MIGRATIONS").ok().as_deref()) {
+        verify_migrations_applied(pool).await;
+        tracing::info!("boot migrations skipped (RM_SKIP_BOOT_MIGRATIONS); applied state verified");
+    } else {
+        sqlx::migrate!("./migrations")
+            .run(pool)
+            .await
+            .expect("database migration failed");
+        tracing::info!("migrations applied");
+    }
+}
+
+/// Read-only applied-migration check used when boot migrations are skipped:
+/// fails fast with guidance when migrations are pending, instead of letting
+/// the app start against a stale schema.
+async fn verify_migrations_applied(pool: &sqlx::PgPool) {
+    let migrator = sqlx::migrate!("./migrations");
+    let expected = migrator.iter().count() as i64;
+    let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE success")
+        .fetch_one(pool)
+        .await
+        .expect(
+            "cannot read _sqlx_migrations (run `risk-management migrate` \
+         with migration-owner credentials first)",
+        );
+    assert!(
+        applied >= expected,
+        "{} migration(s) pending: run `risk-management migrate` with \
+         migration-owner credentials before starting the app",
+        expected - applied
+    );
+}
+
 async fn serve() {
     let config = AppConfig::from_env();
     if !config.cookie_secure {
         tracing::warn!("COOKIE_SECURE=false: session cookies will be sent over plain HTTP. Set COOKIE_SECURE=true behind HTTPS in production.");
     }
     let pool = connect_pool(&config.database_url).await;
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("database migration failed");
-    tracing::info!("migrations applied");
+    apply_migrations_or_verify(&pool).await;
 
     let bind_addr = config.bind_addr.clone();
     let state = AppState::new(pool, config);
@@ -147,10 +216,7 @@ async fn create_user_cli(args: &[String]) {
 
     let config = AppConfig::from_env();
     let pool = connect_pool(&config.database_url).await;
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("database migration failed");
+    apply_migrations_or_verify(&pool).await;
 
     let hash = hash_password(password).expect("password hashing failed");
     let mut tx = pool.begin().await.expect("begin transaction");
@@ -229,4 +295,20 @@ async fn create_user_cli(args: &[String]) {
         governorate_ids.len(),
         branch_ids.len()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::boot_migrations_skipped;
+
+    #[test]
+    fn boot_skip_requires_explicit_truthy_value() {
+        assert!(!boot_migrations_skipped(None));
+        assert!(!boot_migrations_skipped(Some("")));
+        assert!(!boot_migrations_skipped(Some("false")));
+        assert!(!boot_migrations_skipped(Some("0")));
+        assert!(!boot_migrations_skipped(Some("yes")));
+        assert!(boot_migrations_skipped(Some("1")));
+        assert!(boot_migrations_skipped(Some("true")));
+    }
 }

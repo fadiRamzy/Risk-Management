@@ -1,9 +1,18 @@
 # STAGING deployment — synthetic test data only. Never point this at a
 # production database or use real customer/employee data.
 #
-# Usage (see docs/STAGING_DEPLOYMENT.md):
-#   cp .env.staging.example .env.staging   # then fill in generated secrets
-#   docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+# Privilege model: the database is OWNED by the migrator role
+# (risk_migrator, used only for migrations) while the long-running app
+# connects as the restricted runtime role risk_app (DML only, no DELETE,
+# no DDL). See docs/STAGING_DEPLOYMENT.md and docs/DEPLOYMENT.md §4.
+#
+# Start sequence (see docs/STAGING_DEPLOYMENT.md §3):
+#   cp .env.staging.example .env.staging        # fill in generated secrets
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging up -d db
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging --profile migrate run --rm migrate
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T db \
+#     psql -U risk_migrator -d risk_management -v ON_ERROR_STOP=1 -f /opt/db-hardening.sql
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging up -d app
 # Optional HTTPS termination (needs a real DNS name in STAGING_DOMAIN):
 #   cp staging/Caddyfile.example staging/Caddyfile
 #   docker compose -f docker-compose.staging.yml --env-file .env.staging --profile tls up -d
@@ -12,8 +21,11 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: risk_app
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.staging}
+      # Bootstrap/owner role: owns the database and runs migrations only.
+      POSTGRES_USER: risk_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD (migrator) must be set in .env.staging}
+      # Consumed by staging/db-init/10-create-app-role.sh to create risk_app.
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD (runtime role) must be set in .env.staging}
       POSTGRES_DB: risk_management
     # Localhost-only: lets the host run scripts/backup.sh + restore-check.sh.
     # Never publish this port beyond the host.
@@ -21,11 +33,26 @@ services:
       - "127.0.0.1:${STAGING_DB_PORT:-5433}:5432"
     volumes:
       - staging_risk_pgdata:/var/lib/postgresql/data
+      - ./staging/db-init:/docker-entrypoint-initdb.d:ro
+      - ./staging/db-hardening.sql:/opt/db-hardening.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U risk_app -d risk_management"]
+      test: ["CMD-SHELL", "pg_isready -U risk_migrator -d risk_management"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # One-off migration runner (owner credentials). Apply schema changes with:
+  #   docker compose -f docker-compose.staging.yml --env-file .env.staging --profile migrate run --rm migrate
+  # then re-apply /opt/db-hardening.sql inside the db service before (re)starting app.
+  migrate:
+    build: .
+    profiles: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://risk_migrator:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD (migrator) must be set}@db:5432/risk_management
+    command: ["/app/risk-management", "migrate"]
 
   app:
     build: .
@@ -34,7 +61,13 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://risk_app:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/risk_management
+      # Restricted runtime role — no ownership, no DDL, no DELETE.
+      DATABASE_URL: postgres://risk_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD (runtime role) must be set}@db:5432/risk_management
+      # Schema changes are owned by the `migrate` step; the runtime role must
+      # never run boot migrations (sqlx would need schema-CREATE privilege).
+      # Boot instead verifies applied state read-only and fails fast if the
+      # migrator step was skipped.
+      RM_SKIP_BOOT_MIGRATIONS: "true"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set (openssl rand -hex 64)}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       # Set true only when the tls (Caddy) profile fronts the app and Caddy

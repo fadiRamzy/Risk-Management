@@ -316,3 +316,114 @@ jobs:
             exit "$rc"
           fi
           grep -q "RESTORE-CHECK-PASS" /tmp/restore-check.log
+
+  staging-compose:
+    name: Staging compose smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare staging env with disposable generated secrets
+        run: |
+          set -euo pipefail
+          cp .env.staging.example .env.staging
+          python3 - <<'PY'
+          import os, pathlib, secrets
+          p = pathlib.Path(".env.staging")
+          t = p.read_text()
+          repl = {
+              "POSTGRES_PASSWORD=CHANGE_ME_GENERATE_WITH_openssl_rand_hex_32": "POSTGRES_PASSWORD=" + secrets.token_hex(32),
+              "POSTGRES_APP_PASSWORD=CHANGE_ME_GENERATE_WITH_openssl_rand_hex_32": "POSTGRES_APP_PASSWORD=" + secrets.token_hex(32),
+              "JWT_SECRET=CHANGE_ME_GENERATE_WITH_openssl_rand_hex_64": "JWT_SECRET=" + secrets.token_hex(64),
+          }
+          for k, v in repl.items():
+              assert k in t, k
+              t = t.replace(k, v)
+          p.write_text(t)
+          env = {
+              "STAGING_ADMIN_PASSWORD": secrets.token_hex(12),
+              "STAGING_OFFICER_PASSWORD": secrets.token_hex(12),
+              "STAGING_MANAGER_PASSWORD": secrets.token_hex(12),
+          }
+          with open(os.environ["GITHUB_ENV"], "a") as fh:
+              for k, v in env.items():
+                  fh.write(f"{k}={v}\n")
+                  print(f"::add-mask::{v}")
+          PY
+      - name: Start database (migrator-owned; restricted app role via init script)
+        run: docker compose -f docker-compose.staging.yml --env-file .env.staging up -d db
+      - name: Apply migrations as migrator
+        run: docker compose -f docker-compose.staging.yml --env-file .env.staging --profile migrate run --rm migrate
+      - name: Harden runtime-role privileges
+        run: |
+          set -a; . ./.env.staging; set +a
+          docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T -e PGPASSWORD db \
+            psql -h 127.0.0.1 -U risk_migrator -d risk_management \
+            -v ON_ERROR_STOP=1 -f /opt/db-hardening.sql
+      - name: Start app as restricted role
+        run: docker compose -f docker-compose.staging.yml --env-file .env.staging up -d app
+      - name: Wait for app health
+        run: |
+          set -u
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health 2>/dev/null | grep -q '"status":"ok"'; then
+              echo "app healthy"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::app did not become healthy; last app log lines follow"
+          docker compose -f docker-compose.staging.yml --env-file .env.staging ps 2>&1 | while IFS= read -r line; do echo "::error::APPS: $line"; done || true
+          docker compose -f docker-compose.staging.yml --env-file .env.staging logs --tail=40 app 2>&1 | while IFS= read -r line; do echo "::error::APPLOG: $line"; done || true
+          exit 1
+      - name: Assert restricted role cannot modify history
+        run: |
+          set -a; . ./.env.staging; set +a
+          set -eu
+          upd=$(docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T -e PGPASSWORD db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','UPDATE')")
+          del=$(docker compose -f docker-compose.staging.yml --env-file .env.staging exec -T -e PGPASSWORD db psql -h 127.0.0.1 -U risk_app -d risk_management -Atc "SELECT has_table_privilege('risk_app','audit_logs','DELETE')")
+          echo "risk_app audit_logs UPDATE privilege: $upd"
+          echo "risk_app audit_logs DELETE privilege: $del"
+          [ "$upd" = "f" ] && [ "$del" = "f" ]
+      - name: Bootstrap synthetic admin, seed, re-seed (idempotency), smoke
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.staging.yml --env-file .env.staging exec \
+            -e RISK_BOOTSTRAP_PASSWORD="$STAGING_ADMIN_PASSWORD" app \
+            /app/risk-management create-user \
+            --email dept-staging@rm.local --name "Staging Dept Manager" \
+            --role risk_department_manager --scope-mode national \
+            > /tmp/bootstrap.log 2>&1 || {
+              echo "::error::create-user (bootstrap) failed"
+              while IFS= read -r l; do echo "::error::BOOT: $l"; done < /tmp/bootstrap.log
+              exit 1
+            }
+          cat /tmp/bootstrap.log
+          export STAGING_SYNTHETIC=1 STAGING_ADMIN_EMAIL=dept-staging@rm.local \
+            STAGING_BASE_URL=http://127.0.0.1:8080
+          python3 scripts/seed-staging.py > /tmp/seed1.log 2>&1 || {
+            echo "::error::seed run 1 failed"
+            tail -n 25 /tmp/seed1.log | while IFS= read -r l; do echo "::error::SEED1: $l"; done
+            exit 1
+          }
+          cat /tmp/seed1.log
+          echo "--- second seed run must reuse everything (idempotency) ---"
+          python3 scripts/seed-staging.py > /tmp/seed2.log 2>&1 || {
+            echo "::error::seed run 2 failed"
+            tail -n 25 /tmp/seed2.log | while IFS= read -r l; do echo "::error::SEED2: $l"; done
+            exit 1
+          }
+          cat /tmp/seed2.log
+          grep -q "exists (reused)" /tmp/seed2.log || {
+            echo "::error::seed run 2 did not reuse existing tickets (idempotency broken)"
+            exit 1
+          }
+          bash scripts/smoke-staging.sh > /tmp/smoke.log 2>&1 || {
+            echo "::error::smoke test failed"
+            while IFS= read -r l; do echo "::error::SMOKE: $l"; done < /tmp/smoke.log
+            exit 1
+          }
+          cat /tmp/smoke.log
+      - name: Teardown
+        if: always()
+        run: docker compose -f docker-compose.staging.yml --env-file .env.staging down -v

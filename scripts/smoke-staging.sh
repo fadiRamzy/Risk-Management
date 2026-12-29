@@ -6,12 +6,17 @@
 # Env:
 #   STAGING_BASE_URL        default http://127.0.0.1:8080
 #   STAGING_OFFICER_EMAIL   default officer-staging@rm.local (from seed-staging.py)
-#   STAGING_OFFICER_PASSWORD default staging-officer-123 (synthetic!)
+#   STAGING_OFFICER_PASSWORD  REQUIRED (the synthetic password you generated
+#                             when seeding; never printed, never defaulted)
 set -uo pipefail
 
 BASE="${STAGING_BASE_URL:-http://127.0.0.1:8080}"
 OFFICER_EMAIL="${STAGING_OFFICER_EMAIL:-officer-staging@rm.local}"
-OFFICER_PASSWORD="${STAGING_OFFICER_PASSWORD:-staging-officer-123}"
+OFFICER_PASSWORD="${STAGING_OFFICER_PASSWORD:-}"
+if [ -z "$OFFICER_PASSWORD" ]; then
+    echo "error: STAGING_OFFICER_PASSWORD is required (the synthetic password passed to seed-staging.py)" >&2
+    exit 2
+fi
 JAR="$(mktemp)"
 trap 'rm -f "$JAR"' EXIT
 
@@ -45,12 +50,19 @@ login_code="$(curl -s -o /dev/null -w '%{http_code}' -c "$JAR" \
     "$BASE/api/auth/login")"
 [ "$login_code" = "200" ]; check "POST /api/auth/login (officer) 200" $?
 
-# 4. Session identity resolves to the officer.
-me="$(curl -s -b "$JAR" "$BASE/api/auth/me")"
+# 4. Session identity resolves to the officer. The cookie is forwarded
+#    explicitly: with COOKIE_SECURE=true curl's jar will not send a Secure
+#    cookie over plain HTTP, which would silently drop the session here.
+SESSION_COOKIE="$(awk '$6 == "risk_session" { print $6 "=" $7 }' "$JAR")"
+if [ -z "$SESSION_COOKIE" ]; then
+    echo "FAIL: no risk_session cookie issued by login"
+    failures=$((failures + 1))
+fi
+me="$(curl -s -H "Cookie: $SESSION_COOKIE" "$BASE/api/auth/me")"
 printf '%s' "$me" | grep -q "$OFFICER_EMAIL"; check "GET /api/auth/me contains officer email" $?
 
 # 5. Ticket listing works with the session cookie.
-[ "$(code_of "$BASE/api/tickets" -b "$JAR")" = "200" ]; check "GET /api/tickets 200 (session)" $?
+[ "$(code_of "$BASE/api/tickets" -H "Cookie: $SESSION_COOKIE")" = "200" ]; check "GET /api/tickets 200 (session)" $?
 
 if [ "$failures" -eq 0 ]; then
     echo "SMOKE-PASS base=$BASE"

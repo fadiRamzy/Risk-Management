@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
 """Seed SYNTHETIC staging data via the public API (stdlib only).
 
-Creates one region + two branches under an existing (migration-seeded)
-governorate, one risk officer, one branch-scoped area manager, and two
-synthetic tickets assigned to the officer. Safe to re-run: entities are
-found by name/email and reused when present.
+Creates (or reuses) one region + two branches under an existing
+(migration-seeded) governorate, one risk officer, one branch-scoped area
+manager, and two synthetic tickets assigned to the officer. Genuinely
+idempotent: re-running finds existing region/branches/users/tickets by
+name/email/customer and reuses them instead of creating duplicates.
 
 Hard guard: refuses to run unless STAGING_SYNTHETIC=1 is set in the
 environment, so it cannot be pointed at a real deployment by accident.
 Never use with real customer/employee data.
 
+Passwords are NEVER defaulted and NEVER printed. Generate strong synthetic
+passwords on the host (e.g. `openssl rand -hex 16`) and pass them via env.
+
 Required env:
-  STAGING_ADMIN_EMAIL, STAGING_ADMIN_PASSWORD   department manager (bootstrap)
+  STAGING_ADMIN_EMAIL, STAGING_ADMIN_PASSWORD       department manager (bootstrap)
+  STAGING_OFFICER_PASSWORD, STAGING_MANAGER_PASSWORD  passwords for seeded users
 Optional env:
   STAGING_BASE_URL        default http://127.0.0.1:8080
   STAGING_OFFICER_EMAIL   default officer-staging@rm.local
-  STAGING_OFFICER_PASSWORD default staging-officer-123 (synthetic!)
   STAGING_MANAGER_EMAIL   default areamgr-staging@rm.local
-  STAGING_MANAGER_PASSWORD default staging-manager-123 (synthetic!)
 """
 
-import http.cookiejar
 import json
 import os
 import sys
@@ -31,9 +33,9 @@ BASE = os.environ.get("STAGING_BASE_URL", "http://127.0.0.1:8080").rstrip("/")
 ADMIN_EMAIL = os.environ.get("STAGING_ADMIN_EMAIL", "")
 ADMIN_PASSWORD = os.environ.get("STAGING_ADMIN_PASSWORD", "")
 OFFICER_EMAIL = os.environ.get("STAGING_OFFICER_EMAIL", "officer-staging@rm.local")
-OFFICER_PASSWORD = os.environ.get("STAGING_OFFICER_PASSWORD", "staging-officer-123")
+OFFICER_PASSWORD = os.environ.get("STAGING_OFFICER_PASSWORD", "")
 MANAGER_EMAIL = os.environ.get("STAGING_MANAGER_EMAIL", "areamgr-staging@rm.local")
-MANAGER_PASSWORD = os.environ.get("STAGING_MANAGER_PASSWORD", "staging-manager-123")
+MANAGER_PASSWORD = os.environ.get("STAGING_MANAGER_PASSWORD", "")
 
 REGION_NAME = "منطقة تجريبية STAGING"
 BRANCH_A_NAME = "فرع تجريبي أ STAGING"
@@ -46,22 +48,34 @@ def fail(message):
 
 
 class Client:
+    """Minimal API client. The session cookie is forwarded manually (from the
+    login response's Set-Cookie header) instead of via a cookie jar: with
+    COOKIE_SECURE=true the cookie is `Secure`, and cookie jars refuse to send
+    it back over plain HTTP, which would break seeding against a local or
+    tunnelled staging URL. Manual forwarding works over both HTTP and HTTPS.
+    """
+
     def __init__(self):
-        jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(jar)
-        )
+        self.opener = urllib.request.build_opener()
+        self.session_cookie = None
 
     def call(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
+        headers = {"Content-Type": "application/json"}
+        if self.session_cookie:
+            headers["Cookie"] = self.session_cookie
         req = urllib.request.Request(
             BASE + path,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         try:
             with self.opener.open(req, timeout=30) as resp:
+                if path.startswith("/api/auth/login"):
+                    set_cookie = resp.headers.get("Set-Cookie", "")
+                    if set_cookie:
+                        self.session_cookie = set_cookie.split(";")[0].strip()
                 return resp.status, json.loads(resp.read().decode() or "{}")
         except urllib.error.HTTPError as e:
             raw = e.read().decode(errors="replace")
@@ -85,11 +99,51 @@ def find_or_create(client, list_path, list_key, match, create_path, payload):
     return data, True
 
 
+def find_or_create_ticket(client, branch, region_id, officer, customer_name):
+    """Idempotent ticket creation: reuse an existing identical synthetic ticket."""
+    path = (
+        f"/api/tickets?branch_id={branch['id']}"
+        f"&assigned_officer_id={officer['id']}&limit=100"
+    )
+    status, data = client.call("GET", path)
+    if status != 200:
+        fail(f"GET {path} -> {status}: {data}")
+    for ticket in data.get("tickets", []):
+        if ticket.get("customer_name") == customer_name:
+            return ticket, False
+    status, data = client.call("POST", "/api/tickets", {
+        "governorate_id": branch["governorate_id"],
+        "region_id": region_id,
+        "branch_id": branch["id"],
+        "customer_name": customer_name,
+        "customer_phone": "01011111111",
+        "financing_type": "تمويل نشاط",
+        "application_amount": "150000",
+        "assigned_officer_id": officer["id"],
+        "responsible_manager_id": None,
+        "scheduled_visit_date": "2027-01-10",
+        "schedule_reason": "جدولة تجريبية STAGING",
+    })
+    if status != 201:
+        fail(f"create ticket {customer_name} -> HTTP {status}: {data}")
+    return data, True
+
+
 def main():
     if os.environ.get("STAGING_SYNTHETIC") != "1":
         fail("refusing to run: set STAGING_SYNTHETIC=1 to confirm synthetic staging data")
     if not ADMIN_EMAIL or not ADMIN_PASSWORD:
         fail("STAGING_ADMIN_EMAIL and STAGING_ADMIN_PASSWORD are required")
+    if not OFFICER_PASSWORD:
+        fail(
+            "STAGING_OFFICER_PASSWORD is required (generate one on the host, "
+            "e.g. openssl rand -hex 16; it is never printed)"
+        )
+    if not MANAGER_PASSWORD:
+        fail(
+            "STAGING_MANAGER_PASSWORD is required (generate one on the host, "
+            "e.g. openssl rand -hex 16; it is never printed)"
+        )
 
     client = Client()
     status, _ = client.call(
@@ -151,21 +205,12 @@ def main():
         ("A", branches["A"], "عميل تجريبي أ STAGING"),
         ("B", branches["B"], "عميل تجريبي ب STAGING"),
     ):
-        status, data = client.call("POST", "/api/tickets", {
-            "governorate_id": gov["id"], "region_id": region["id"],
-            "branch_id": branch["id"], "customer_name": customer,
-            "customer_phone": "01011111111", "financing_type": "تمويل نشاط",
-            "application_amount": "150000", "assigned_officer_id": officer["id"],
-            "responsible_manager_id": None,
-            "scheduled_visit_date": "2027-01-10", "schedule_reason": "جدولة تجريبية STAGING",
-        })
-        if status != 201:
-            fail(f"create ticket {label} -> HTTP {status}: {data}")
-        print(f"ticket {label} created: {data.get('public_code')}")
+        ticket, made = find_or_create_ticket(client, branch, region["id"], officer, customer)
+        state = "created" if made else "exists (reused)"
+        print(f"ticket {label} {state}: {ticket.get('public_code')}")
 
     print("seed-staging: OK (synthetic data only)")
-    print(f"login as officer: {OFFICER_EMAIL} / {OFFICER_PASSWORD}")
-    print(f"login as scoped manager: {MANAGER_EMAIL} / {MANAGER_PASSWORD}")
+    print(f"seeded logins (passwords are the ones you passed via env): {OFFICER_EMAIL}, {MANAGER_EMAIL}")
 
 
 if __name__ == "__main__":

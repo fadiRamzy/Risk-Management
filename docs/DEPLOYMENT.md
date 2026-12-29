@@ -69,9 +69,16 @@ History immutability is enforced in depth: triggers from migrations 000003
 owner, so history rows cannot be edited or erased through SQL at all (short
 of the owner deliberately disabling a trigger; see the migration comments).
 
-Deploy procedure with split roles: run the binary **once** with the migrator
-credentials so sqlx applies migrations and records them in `_sqlx_migrations`,
-stop it, then start normally with the app role.
+Deploy procedure with split roles: apply migrations with the migrator
+credentials via the dedicated subcommand (`risk-management migrate`, which
+needs only `DATABASE_URL`) so sqlx records them in `_sqlx_migrations`, run
+the hardening revokes below (history UPDATE; `_sqlx_migrations` writes),
+then start the app normally with the app role and
+`RM_SKIP_BOOT_MIGRATIONS=true` (boot then verifies applied state read-only
+and fails fast if a migration is pending, instead of needing schema-CREATE
+privilege for sqlx's `_sqlx_migrations` housekeeping). The staging compose stack
+(`docker-compose.staging.yml`, `staging/db-init/`, `staging/db-hardening.sql`)
+implements exactly this flow and is exercised end-to-end by CI.
 
 ```sql
 -- As the database owner/migrator, after the first migrator-run boot:
@@ -88,7 +95,9 @@ GRANT SELECT, INSERT, UPDATE ON
 GRANT SELECT, INSERT ON ticket_activities, ticket_schedules, audit_logs
   TO risk_app;
 
--- sqlx bookkeeping + ticket code sequence.
+-- sqlx bookkeeping + ticket code sequence. (After each migrator-run deploy,
+-- revoke INSERT/UPDATE on _sqlx_migrations again — see staging/db-hardening.sql:
+-- the runtime role only needs to READ applied-migration state at boot.)
 GRANT SELECT, INSERT, UPDATE ON _sqlx_migrations TO risk_app;
 GRANT USAGE, SELECT ON SEQUENCE ticket_code_seq TO risk_app;
 
@@ -168,7 +177,9 @@ and keep the logical dumps as the portable baseline.
 
 ## 7. Upgrades and rollback
 
-- Migrations run automatically at boot and are **forward-only**. Before every
+- Migrations run automatically at boot (or, with split roles +
+  `RM_SKIP_BOOT_MIGRATIONS=true`, via the migrator step — see §4) and are
+  **forward-only**. Before every
   deploy: take a fresh backup (§5) — that backup is your rollback handle.
 - Rollback = deploy the previous binary **and** restore the pre-deploy backup
   if the new binary applied new migrations. Restoring a dump taken *after*
