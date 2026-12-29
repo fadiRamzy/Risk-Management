@@ -49,7 +49,7 @@ window.RM = (function () {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function api(path, opts) {
+  function apiCall(path, opts) {
     opts = opts || {};
     opts.credentials = 'same-origin';
     opts.headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
@@ -75,11 +75,11 @@ window.RM = (function () {
   var api = {
     user: null,
 
-    api: api,
+    api: apiCall,
     esc: esc,
 
     requireSession: function () {
-      return api('/api/auth/me').then(function (u) {
+      return apiCall('/api/auth/me').then(function (u) {
         api.user = u;
         fillHeader(u);
         return u;
@@ -95,19 +95,19 @@ window.RM = (function () {
     },
 
     logout: function () {
-      api('/api/auth/logout', { method: 'POST' }).catch(function () {}).then(function () {
+      apiCall('/api/auth/logout', { method: 'POST' }).catch(function () {}).then(function () {
         location.href = '/login.html';
       });
     },
 
     postJson: function (path, data) {
-      return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      return apiCall(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
     },
     putJson: function (path, data) {
-      return api(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      return apiCall(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
     },
     patchJson: function (path, data) {
-      return api(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      return apiCall(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
     },
 
     roleLabel: function (r) { return ROLE_LABELS[r] || r || ''; },
